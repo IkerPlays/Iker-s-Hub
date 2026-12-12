@@ -2,6 +2,7 @@
 import { $, CATEGORIES, api, category, day, el, itemPath, notice, run, state } from "./common.js";
 import { t } from "./i18n.js";
 import { PICTURE_URL, cleanRepo, lookupRepo, parseRepo } from "./forges.js";
+import { MAX_FILE, plan, send } from "./importer.js";
 
 // given by app.js: reload the catalog, and go to a page
 let hooks = { reload: async () => {}, go: () => {} };
@@ -260,6 +261,51 @@ async function showReports(items) {
     } })))));
 }
 
+// Admins add many at once from a .json file.
+const picker = el("input", { type: "file", accept: ".json,application/json", hidden: true });
+const importButton = el("button", { type: "button", textContent: "Importar .json", onclick: () => picker.click() });
+const importResult = el("div", { className: "meta", role: "status" });
+const importBox = el("div", { id: "import", hidden: true },
+  el("p", { className: "hint", textContent: "Añade muchos juegos y apps de golpe desde un archivo. Los que ya están no se repiten." }),
+  el("div", { className: "row" }, importButton), picker, importResult);
+form.before(importBox);
+
+picker.addEventListener("change", async () => {
+  const file = picker.files[0];
+  picker.value = ""; // the same file can be chosen again
+  if (!file) return;
+  importButton.disabled = true;
+  importResult.replaceChildren("Leyendo...");
+  try {
+    await importFile(file);
+  } catch (error) {
+    importResult.replaceChildren(`No se pudo importar: ${error.message}`);
+  }
+  importButton.disabled = false;
+});
+
+async function importFile(file) {
+  if (file.size > MAX_FILE) throw new Error("El archivo es demasiado grande.");
+  const source = await file.text();
+  const existing = await state.db.from("items").select("type,name,author,github_repo,cia_url,dsx_url").limit(2000);
+  if (existing.error) throw new Error(existing.error.message);
+  const { rows, repeated, problems } = plan(source, existing.data, Object.keys(CATEGORIES));
+  const skipped = `${repeated} ya estaban, ${problems.length} con errores`;
+  if (!rows.length || !confirm(`Se van a publicar ${rows.length} (${skipped}). ¿Seguir?`)) {
+    importResult.replaceChildren(`Nada importado: ${rows.length} nuevos, ${skipped}.`, ...list(problems));
+    return;
+  }
+  const { done, failed, plain } = await send(rows, async (group) => (await state.db.from("items").insert(group)).error,
+    (sent, total) => importResult.replaceChildren(`Importando ${sent} de ${total}...`));
+  await refresh();
+  importResult.replaceChildren(
+    `Importados ${done}. ${skipped}.`,
+    plain ? el("p", { textContent: "Se han importado sin categoría: ejecuta supabase/schema.sql para tenerlas." }) : "",
+    ...list([...problems, ...failed]));
+}
+
+const list = (lines) => (lines.length ? [el("ul", {}, ...lines.slice(0, 20).map((line) => el("li", { textContent: line })))] : []);
+
 // the notice for admins also appears while the page stays open
 setInterval(async () => {
   if (!state.isAdmin || document.hidden) return;
@@ -277,6 +323,8 @@ async function setUser(next) {
   $("#admin-tab").hidden = !state.isAdmin;
   $("#submit-tab").textContent = t(state.isAdmin ? "Publicar" : "Proponer");
   $("#official-row").hidden = !state.isAdmin;
+  importBox.hidden = !state.isAdmin;
+  importResult.replaceChildren();
   $("#public-note").hidden = state.isAdmin;
   form.hidden = !state.user;
   $("#mine-title").hidden = !state.user || state.isAdmin;

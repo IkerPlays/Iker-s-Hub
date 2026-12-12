@@ -8,6 +8,9 @@ import { isQr } from "../../web/media.js";
 const CACHE_MS = 90 * 1000;
 const CACHE_ANONYMOUS_MS = 10 * 60 * 1000;
 const MEDIA_MS = 30 * 60 * 1000;
+// with hundreds of entries a new server cannot ask for everything in one go: what
+// does not fit is asked for in the next requests
+const BUDGET_MS = 6000;
 const releases = new Map(); // repo -> { at, value }
 const media = new Map();
 
@@ -43,10 +46,13 @@ const assetUrls = (release, prefix) =>
 const https = (url) =>
   typeof url === "string" && url.startsWith("https://") && url.length < 768;
 
-export async function latestRelease(repo, { fetch, token, now = Date.now() }) {
+const late = (deadline) => deadline !== undefined && Date.now() >= deadline;
+
+export async function latestRelease(repo, { fetch, token, deadline, now = Date.now() }) {
   const cached = releases.get(repo);
   const keep = token || parseRepo(repo).kind !== "github" ? CACHE_MS : CACHE_ANONYMOUS_MS;
   if (cached && now - cached.at < keep) return cached.value;
+  if (late(deadline)) return cached ? cached.value : null;
   try {
     const headers = headersFor(repo, token);
     // "has it changed?" costs GitHub's allowance nothing when the answer is no
@@ -69,6 +75,7 @@ export async function latestRelease(repo, { fetch, token, now = Date.now() }) {
 export async function cachedMedia(repo, options, now = Date.now()) {
   const cached = media.get(repo);
   if (cached && now - cached.at < MEDIA_MS) return cached.value;
+  if (late(options.deadline)) return cached ? cached.value : null;
   try {
     const value = await repoMedia(repo, options);
     media.set(repo, { at: now, value });
@@ -145,20 +152,30 @@ export function toItem(row, release, origin = "", found = null) {
 
 export async function buildCatalog(rows, options) {
   const items = new Array(rows.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < rows.length) {
-      const i = next++;
-      const row = rows[i];
-      const repo = row.github_repo;
-      const release = repo ? await latestRelease(repo, options) : null;
-      const needed = repo && options.media !== false &&
-        !((row.icon_url || assetUrls(release, "icon").length) &&
-          (row.screenshots?.length || assetUrls(release, "screenshot").length));
-      items[i] = toItem(row, release, options.origin, needed ? await cachedMedia(repo, options) : null);
-    }
+  const found = new Array(rows.length).fill(null);
+  const run = { ...options, deadline: Date.now() + (options.budget ?? BUDGET_MS) };
+  const each = async (order, task) => {
+    let next = 0;
+    const worker = async () => {
+      while (next < order.length) await task(order[next++]);
+    };
+    await Promise.all(Array.from({ length: 16 }, worker));
   };
-  await Promise.all(Array.from({ length: 8 }, worker));
+  // the ones never asked about first, then the oldest answers
+  const age = (map, i) => map.get(rows[i].github_repo)?.at || 0;
+  const all = rows.map((row, i) => i);
+  const latest = new Array(rows.length).fill(null);
+  await each([...all].sort((a, b) => age(releases, a) - age(releases, b)), async (i) => {
+    if (rows[i].github_repo) latest[i] = await latestRelease(rows[i].github_repo, run);
+  });
+  // pictures only after every version has had its chance
+  const needsPictures = (i) => rows[i].github_repo && options.media !== false &&
+    !((rows[i].icon_url || assetUrls(latest[i], "icon").length) &&
+      (rows[i].screenshots?.length || assetUrls(latest[i], "screenshot").length));
+  await each(all.filter(needsPictures).sort((a, b) => age(media, a) - age(media, b)), async (i) => {
+    found[i] = await cachedMedia(rows[i].github_repo, run);
+  });
+  for (const i of all) items[i] = toItem(rows[i], latest[i], options.origin, found[i]);
   giveSlugs(rows, items);
   // one entry of the week: the last one an admin picked
   const picked = items.reduce((best, item) => (item.featuredAt > (best?.featuredAt || "") ? item : best), null);

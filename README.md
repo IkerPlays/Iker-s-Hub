@@ -81,6 +81,12 @@ estar como enlaces del release (*Release assets*) o adjuntos en su descripción.
 - Banner 3D: si el repositorio tiene un `.cgfx`, o un `banner.bnr`/`banner.bin`, la página
   del juego enseña el modelo y se puede girar. (Los banners de una sola imagen no cuentan.)
 
+## Añadir muchos de golpe
+
+Los admins tienen en «Publicar» el botón **Importar .json**: una lista (o `{"items": [...]}`)
+con `type` (`game`/`app`), `name`, `author` y `github_repo` o `cia_url`/`dsx_url`; opcionales
+`category`, `description`, `version`, `icon_url` y `screenshots`. Los que ya están no se repiten.
+
 ## La web
 
 Cada cosa tiene su dirección: `/juego/nombre`, `/app/nombre`, `/juegos`, `/apps`, `/autor/nombre`.
