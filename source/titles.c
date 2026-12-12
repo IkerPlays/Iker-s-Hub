@@ -86,7 +86,7 @@ static void load(Titles *t)
                 title->version = info.version;
             }
             read_name(title);
-            if (ui_progress(tr(STR_LOADING), title->name, i + 1, 0)) break;
+            if (ui_progress(tr(STR_LOADING), title->name, 0, 0)) break;
         }
         qsort(t->items, t->count, sizeof(Title), by_name);
     }
@@ -103,17 +103,28 @@ static void row(void *ctx, int i, char *label, size_t ln, char *right, size_t rn
 
 static void top(void *ctx, int sel)
 {
-    ui_header(tr(STR_TITLES));
+    ui_title(ICON_TITLES, tr(STR_TITLES));
     if (sel < 0) return;
     const Title *title = &((Titles *)ctx)->items[sel];
     char line[96], size[24];
-    ui_text_wrap(10, 40, 380, 0.6f, COL_TEXT, title->name);
-    ui_text_fit(10, 90, 380, 0.48f, COL_DIM, title->publisher);
-    snprintf(line, sizeof(line), "ID: %016llX", (unsigned long long)title->id);
-    ui_text(10, 120, 0.48f, COL_DIM, line);
+    ui_panel(12, 58, 376, 156);
+    ui_text_fit(24, 68, 352, 0.62f, COL_TEXT, title->name);
+    ui_text_fit(24, 92, 352, 0.45f, COL_DIM, title->publisher);
+    ui_badge(24, 122, 70, "Title ID");
+    snprintf(line, sizeof(line), "%016llX", (unsigned long long)title->id);
+    ui_text(102, 121, 0.45f, COL_TEXT, line);
+    ui_badge(24, 144, 70, tr(STR_SIZE));
     ui_format_size(title->size, size, sizeof(size));
-    snprintf(line, sizeof(line), "%s: %s   %s: %u", tr(STR_SIZE), size, tr(STR_VERSION), title->version);
-    ui_text(10, 140, 0.48f, COL_DIM, line);
+    ui_text(102, 143, 0.45f, COL_TEXT, size);
+    ui_badge(24, 166, 70, tr(STR_VERSION));
+    snprintf(line, sizeof(line), "%u", title->version);
+    ui_text(102, 165, 0.45f, COL_TEXT, line);
+}
+
+static Icon icon(void *ctx, int i)
+{
+    (void)ctx; (void)i;
+    return ICON_CUBE;
 }
 
 void screen_titles(void)
@@ -123,7 +134,7 @@ void screen_titles(void)
     int sel = 0;
     while (!g_quit) {
         UiList list = { .title = tr(STR_TITLES), .hint = tr(STR_HINT_MENU), .count = titles.count,
-                        .sel = sel, .ctx = &titles, .row = row, .top = top };
+                        .sel = sel, .ctx = &titles, .row = row, .icon = icon, .top = top };
         u32 key = ui_list_run(&list);
         sel = list.sel;
         if (key == KEY_B || key == 0) break;

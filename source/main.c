@@ -1,5 +1,6 @@
 #include "app.h"
 #include "config.h"
+#include "fsutil.h"
 #include "i18n.h"
 #include "net.h"
 #include "ui.h"
@@ -15,17 +16,20 @@ char g_selfPath[256] = "";
 static void home_top(void *ctx, int sel)
 {
     (void)ctx; (void)sel;
-    ui_rect(0, 0, 400, 4, COL_ACCENT);
-    ui_text_center(200, 76, 1.4f, COL_TEXT, "Iker's Hub");
-    ui_text_center(200, 126, 0.55f, COL_DIM, "Iker's Studio");
-    ui_text_center(200, 214, 0.45f, COL_DIM, "v" APP_VERSION);
-}
-
-static void home_row(void *ctx, int i, char *label, size_t ln, char *right, size_t rn, bool *marked)
-{
-    (void)ctx; (void)right; (void)rn; (void)marked;
-    static const StringId names[] = { STR_GAMES, STR_APPS, STR_FILE_MANAGER, STR_SETTINGS };
-    snprintf(label, ln, "%s", tr(names[i]));
+    ui_dots(24);
+    ui_panel(16, 34, 368, 150);
+    ui_round(172, 46, 56, 56, 12, COL_ACCENT);
+    ui_round(176, 50, 48, 48, 9, RGB(0xfa, 0xf7, 0xe8));
+    ui_icon(ICON_GAME, 200, 74, 40, COL_ACCENT);
+    ui_text_center(200, 108, 0.95f, COL_TEXT, "Iker's Hub");
+    ui_text_center(200, 142, 0.5f, COL_DIM, tr(STR_TAGLINE));
+    char free_[48], size[24];
+    ui_format_size(fs_free_space(), size, sizeof(size));
+    snprintf(free_, sizeof(free_), "%s: %s", tr(STR_FREE), size);
+    ui_text_center(200, 162, 0.44f, COL_DIM, free_);
+    ui_dots(194);
+    ui_text_right(384, 204, 0.55f, COL_TEXT, "Ver. " APP_VERSION);
+    ui_text(16, 206, 0.45f, COL_DIM, "Iker's Studio");
 }
 
 int main(int argc, char **argv)
@@ -54,12 +58,12 @@ int main(int argc, char **argv)
 
     int sel = 0;
     while (!g_quit) {
-        UiList list = { .title = "Iker's Hub", .hint = tr(STR_HINT_HOME), .count = 4, .sel = sel,
-                        .row = home_row, .top = home_top };
-        u32 key = ui_list_run(&list);
-        sel = list.sel;
-        if (key == KEY_START || key == 0) break;
-        if (key != KEY_A) continue;
+        UiGrid grid = { .choices = { { tr(STR_GAMES), ICON_GAME }, { tr(STR_APPS), ICON_APPS },
+                                     { tr(STR_FILE_MANAGER), ICON_FOLDER }, { tr(STR_SETTINGS), ICON_GEAR } },
+                        .count = 4, .sel = sel, .exitLabel = tr(STR_EXIT), .top = home_top };
+        int choice = ui_grid(&grid);
+        if (choice < 0) break;
+        sel = choice;
         switch (sel) {
         case 0: screen_store(0); break;
         case 1: screen_store(1); break;

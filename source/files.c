@@ -88,35 +88,54 @@ static void row(void *ctx, int i, char *label, size_t ln, char *right, size_t rn
     *marked = e->marked;
 }
 
+static Icon file_icon(const Entry *e)
+{
+    if (e->dir) return ICON_FOLDER;
+    if (has_extension(e->name, ".cia")) return ICON_CUBE;
+    if (has_extension(e->name, ".zip")) return ICON_ZIP;
+    if (has_extension(e->name, ".3dsx")) return ICON_GAME;
+    return ICON_FILE;
+}
+
+static Icon icon(void *ctx, int i)
+{
+    return file_icon(&((Browser *)ctx)->entries[i]);
+}
+
 static void top(void *ctx, int sel)
 {
     Browser *b = ctx;
     char line[96], size[24];
-    ui_header(tr(STR_SD_CARD));
-    ui_text_wrap(10, 34, 380, 0.45f, COL_DIM, b->cwd);
+    const char *folder = strrchr(b->cwd, '/');
+    folder = folder && folder[1] ? folder + 1 : tr(STR_SD_CARD);
+    ui_title(ICON_FOLDER, folder);
+    ui_panel(12, 56, 376, 110);
+    ui_text_fit(24, 62, 352, 0.4f, COL_DIM, b->cwd);
     if (sel >= 0) {
-        ui_text_wrap(10, 90, 380, 0.55f, COL_TEXT, b->entries[sel].name);
-        if (b->entries[sel].dir) {
-            ui_text(10, 150, 0.45f, COL_DIM, tr(STR_FOLDER));
+        const Entry *e = &b->entries[sel];
+        ui_icon(file_icon(e), 44, 108, 40, ui_icon_color(file_icon(e)));
+        ui_text_fit(74, 88, 304, 0.55f, COL_TEXT, e->name);
+        if (e->dir) {
+            ui_text(74, 114, 0.45f, COL_DIM, tr(STR_FOLDER));
         } else {
+            ui_badge(74, 116, 60, tr(STR_SIZE));
             ui_format_size(entry_size(b, sel), size, sizeof(size));
-            snprintf(line, sizeof(line), "%s: %s", tr(STR_SIZE), size);
-            ui_text(10, 150, 0.45f, COL_DIM, line);
+            ui_text(142, 115, 0.45f, COL_TEXT, size);
         }
     }
     int marked = 0;
     for (int i = 0; i < b->count; i++) marked += b->entries[i].marked;
     if (marked) {
         snprintf(line, sizeof(line), "%d %s", marked, tr(STR_MARKED));
-        ui_text(10, 180, 0.45f, COL_WARN, line);
+        ui_text(24, 172, 0.45f, COL_ORANGE, line);
     }
     if (clipCount) {
         snprintf(line, sizeof(line), "%d %s", clipCount, tr(STR_CLIPBOARD));
-        ui_text(10, 198, 0.45f, COL_OK, line);
+        ui_text(24, 190, 0.45f, COL_GREEN, line);
     }
     ui_format_size(fs_free_space(), size, sizeof(size));
     snprintf(line, sizeof(line), "%s: %s", tr(STR_FREE), size);
-    ui_text(260, 222, 0.42f, COL_DIM, line);
+    ui_text_right(376, 190, 0.45f, COL_DIM, line);
 }
 
 /* ---- viewers ---- */
@@ -131,19 +150,21 @@ static void view_lines(const char *title, const Lines *text)
     int first = 0;
     while (!g_quit) {
         ui_begin();
-        ui_top();
+        ui_top_plain();
         for (int i = 0; i < 16 && first + i < text->count; i++)
             ui_text_fit(4, 4 + i * 14.5f, 392, 0.42f, COL_TEXT, text->lines[first + i]);
         ui_bottom();
         char position[64];
         snprintf(position, sizeof(position), "%d/%d", text->count ? first + 1 : 0, text->count);
-        ui_text_fit(8, 8, 304, 0.55f, COL_TEXT, title);
-        ui_text(8, 30, 0.45f, COL_DIM, position);
-        ui_footer(tr(STR_HINT_SCROLL));
+        ui_panel(10, 20, 300, 110);
+        ui_text_fit(22, 34, 276, 0.55f, COL_TEXT, title);
+        ui_text(22, 60, 0.45f, COL_DIM, position);
+        ui_text_fit(22, 100, 276, 0.45f, COL_DIM, tr(STR_HINT_SCROLL));
+        ui_tabs(tr(STR_BACK), NULL);
         ui_end();
         hidScanInput();
         u32 repeat = hidKeysDownRepeat(), down = hidKeysDown();
-        if (down & KEY_B) return;
+        if ((down & KEY_B) || ui_tab_touched(down) == 1) return;
         if (repeat & KEY_DOWN) first++;
         if (repeat & KEY_UP) first--;
         if (repeat & KEY_RIGHT) first += 16;
@@ -408,7 +429,8 @@ void screen_browser(const char *start)
     int sel = 0, scroll = 0;
     while (!g_quit) {
         UiList list = { .title = b.cwd, .hint = tr(STR_HINT_FILES), .count = b.count, .sel = sel,
-                        .scroll = scroll, .ctx = &b, .row = row, .top = top };
+                        .scroll = scroll, .ctx = &b, .row = row, .icon = icon, .top = top,
+                        .action = tr(STR_ACTIONS) };
         u32 key = ui_list_run(&list);
         sel = list.sel;
         scroll = list.scroll;
@@ -439,13 +461,33 @@ void screen_browser(const char *start)
     free(b.entries);
 }
 
+static void manager_top(void *ctx, int sel)
+{
+    (void)ctx;
+    static const Icon icons[] = { ICON_SD, ICON_QR, ICON_GLOBE, ICON_RECEIVE, ICON_TITLES };
+    static const StringId names[] = { STR_SD_CARD, STR_SCAN_QR, STR_FROM_URL, STR_RECEIVE, STR_TITLES };
+    char line[96], size[24];
+    ui_title(ICON_FOLDER, tr(STR_FILE_MANAGER));
+    ui_panel(20, 62, 360, 140);
+    ui_icon(icons[sel], 200, 104, 52, ui_icon_color(icons[sel]));
+    ui_text_center(200, 140, 0.62f, COL_TEXT, tr(names[sel]));
+    ui_format_size(fs_free_space(), size, sizeof(size));
+    snprintf(line, sizeof(line), "%s: %s", tr(STR_FREE), size);
+    ui_text_center(200, 174, 0.45f, COL_DIM, line);
+}
+
 void screen_file_manager(void)
 {
+    int sel = 0;
     while (!g_quit) {
-        const char *options[] = {
-            tr(STR_SD_CARD), tr(STR_SCAN_QR), tr(STR_FROM_URL), tr(STR_RECEIVE), tr(STR_TITLES)
-        };
-        switch (ui_menu(tr(STR_FILE_MANAGER), options, 5)) {
+        UiGrid grid = { .choices = { { tr(STR_SD_CARD), ICON_SD }, { "QR", ICON_QR }, { "URL", ICON_GLOBE },
+                                     { "PC", ICON_RECEIVE }, { "Títulos", ICON_TITLES } },
+                        .count = 5, .sel = sel, .top = manager_top };
+        if (i18n_get()) grid.choices[4].label = "Titles";
+        int choice = ui_grid(&grid);
+        if (choice < 0) return;
+        sel = choice;
+        switch (choice) {
         case 0: screen_browser("sdmc:/"); break;
         case 1: screen_qr(); break;
         case 2: {
@@ -456,7 +498,6 @@ void screen_file_manager(void)
         }
         case 3: screen_receive(); break;
         case 4: screen_titles(); break;
-        default: return;
         }
     }
 }

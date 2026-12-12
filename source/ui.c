@@ -1,14 +1,29 @@
 #include "ui.h"
 #include "i18n.h"
 
-#define ROWS 8
-#define ROW_H 24
-#define LIST_Y 28
+#include <time.h>
+
+#define ROWS 6
+#define ROW_H 30
+#define LIST_Y 26
+#define TAB_Y 212
+
+#define BG_LIGHT   RGB(0xf6, 0xf0, 0xc2)
+#define BG_DARK    RGB(0xf0, 0xe4, 0x90)
+#define BTN_LIGHT  RGB(0xfd, 0xfc, 0xf4)
+#define BTN_DARK   RGB(0xde, 0xd9, 0xc3)
+#define BTN_EDGE   RGB(0xa8, 0xa1, 0x82)
+#define BTN_SHADOW RGB(0xc9, 0xbd, 0x6c)
+#define TAB_COLOR  RGB(0x6c, 0x69, 0x64)
+#define DOT_COLOR  RGB(0xc2, 0xb6, 0x74)
 
 static C3D_RenderTarget *topTarget, *bottomTarget;
 static C2D_TextBuf textBuf, measureBuf;
 static bool cancelRequested;
-static u64 lastDraw;
+static u64 lastDraw, progressStart;
+static uint64_t progressLast;
+static u8 battery = 5;
+static u64 batteryRead;
 
 void ui_init(void)
 {
@@ -19,10 +34,12 @@ void ui_init(void)
     bottomTarget = C2D_CreateScreenTarget(GFX_BOTTOM, GFX_LEFT);
     textBuf = C2D_TextBufNew(8192);
     measureBuf = C2D_TextBufNew(2048);
+    ptmuInit();
 }
 
 void ui_exit(void)
 {
+    ptmuExit();
     C2D_TextBufDelete(textBuf);
     C2D_TextBufDelete(measureBuf);
     C2D_Fini();
@@ -36,19 +53,28 @@ void ui_begin(void)
     C2D_TextBufClear(textBuf);
 }
 
-static void target(C3D_RenderTarget *t)
-{
-    C2D_TargetClear(t, COL_BG);
-    C2D_SceneBegin(t);
-}
-
-void ui_top(void) { target(topTarget); }
-void ui_bottom(void) { target(bottomTarget); }
 void ui_end(void) { C3D_FrameEnd(0); }
+
+/* ---- shapes and text ---- */
 
 void ui_rect(float x, float y, float w, float h, u32 color)
 {
     C2D_DrawRectSolid(x, y, 0.5f, w, h, color);
+}
+
+void ui_round(float x, float y, float w, float h, float r, u32 color)
+{
+    ui_rect(x + r, y, w - 2 * r, h, color);
+    ui_rect(x, y + r, w, h - 2 * r, color);
+    C2D_DrawCircleSolid(x + r, y + r, 0.5f, r, color);
+    C2D_DrawCircleSolid(x + w - r, y + r, 0.5f, r, color);
+    C2D_DrawCircleSolid(x + r, y + h - r, 0.5f, r, color);
+    C2D_DrawCircleSolid(x + w - r, y + h - r, 0.5f, r, color);
+}
+
+static void gradient(float x, float y, float w, float h, u32 top, u32 bottom)
+{
+    C2D_DrawRectangle(x, y, 0.5f, w, h, top, top, bottom, bottom);
 }
 
 static void draw(float x, float y, float scale, u32 flags, u32 color, const char *s)
@@ -70,46 +96,61 @@ void ui_text_center(float cx, float y, float scale, u32 color, const char *s)
     draw(cx, y, scale, C2D_AlignCenter, color, s);
 }
 
-static float width_of(const char *s, float scale)
+float ui_text_width(const char *s, float scale)
 {
     C2D_Text text;
     float w = 0, h = 0;
+    if (!s || !*s) return 0;
     C2D_TextBufClear(measureBuf);
     C2D_TextParse(&text, measureBuf, s);
     C2D_TextGetDimensions(&text, scale, scale, &w, &h);
     return w;
 }
 
-void ui_text_fit(float x, float y, float maxw, float scale, u32 color, const char *s)
+void ui_text_right(float x, float y, float scale, u32 color, const char *s)
 {
-    char buf[300];
-    if (!s) return;
-    snprintf(buf, sizeof(buf) - 4, "%s", s);
-    size_t len = strlen(buf);
+    ui_text(x - ui_text_width(s, scale), y, scale, color, s);
+}
+
+/* Writes s, shortened with "..." if needed, into out. */
+static void fit(const char *s, float maxw, float scale, char *out, size_t size)
+{
+    snprintf(out, size - 4, "%s", s);
+    size_t len = strlen(out);
     /* never leave half of a UTF-8 character behind */
-    while (len && ((unsigned char)buf[len - 1] & 0x80)) {
+    while (len && ((unsigned char)out[len - 1] & 0x80)) {
         size_t i = len - 1;
-        while (i && ((unsigned char)buf[i] & 0xC0) == 0x80) i--;
-        unsigned char lead = (unsigned char)buf[i];
+        while (i && ((unsigned char)out[i] & 0xC0) == 0x80) i--;
+        unsigned char lead = (unsigned char)out[i];
         size_t need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : 2;
         if (len - i >= need) break;
         len = i;
-        buf[len] = 0;
+        out[len] = 0;
     }
-    if (width_of(buf, scale) <= maxw && strlen(s) == len) {
-        ui_text(x, y, scale, color, buf);
-        return;
-    }
-    char out[304];
+    if (strlen(s) == len && ui_text_width(out, scale) <= maxw) return;
     for (;;) {
-        snprintf(out, sizeof(out), "%s...", buf);
-        if (!len || width_of(out, scale) <= maxw) break;
+        strcpy(out + len, "...");
+        if (!len || ui_text_width(out, scale) <= maxw) return;
         do {
             len--;
-        } while (len && ((unsigned char)buf[len] & 0xC0) == 0x80);
-        buf[len] = 0;
+        } while (len && ((unsigned char)out[len] & 0xC0) == 0x80);
     }
+}
+
+void ui_text_fit(float x, float y, float maxw, float scale, u32 color, const char *s)
+{
+    char out[304];
+    if (!s) return;
+    fit(s, maxw, scale, out, sizeof(out));
     ui_text(x, y, scale, color, out);
+}
+
+static void text_fit_center(float cx, float y, float maxw, float scale, u32 color, const char *s)
+{
+    char out[304];
+    if (!s) return;
+    fit(s, maxw, scale, out, sizeof(out));
+    ui_text_center(cx, y, scale, color, out);
 }
 
 void ui_text_wrap(float x, float y, float maxw, float scale, u32 color, const char *s)
@@ -121,17 +162,149 @@ void ui_text_wrap(float x, float y, float maxw, float scale, u32 color, const ch
     C2D_DrawText(&text, C2D_WithColor | C2D_WordWrap, x, y, 0.5f, scale, scale, color, (double)maxw);
 }
 
-void ui_header(const char *title)
+/* ---- decoration ---- */
+
+static void background(float width)
 {
-    ui_rect(0, 0, 400, 26, COL_PANEL);
-    ui_rect(0, 26, 400, 2, COL_ACCENT);
-    ui_text_fit(8, 4, 300, 0.6f, COL_TEXT, title);
+    C2D_TargetClear(width > 320 ? topTarget : bottomTarget, BG_LIGHT);
+    C2D_SceneBegin(width > 320 ? topTarget : bottomTarget);
+    gradient(0, 0, width, 240, BG_LIGHT, BG_DARK);
+    /* soft bubbles in the corners */
+    u32 bubble = C2D_Color32(0xff, 0xff, 0xff, 0x38);
+    C2D_DrawCircleSolid(width - 18, 206, 0.5f, 46, bubble);
+    C2D_DrawCircleSolid(width - 70, 232, 0.5f, 22, bubble);
+    C2D_DrawCircleSolid(16, 52, 0.5f, 28, bubble);
 }
 
-void ui_footer(const char *hint)
+static void status_bar(void)
 {
-    ui_rect(0, 220, 320, 20, COL_PANEL);
-    ui_text_fit(6, 223, 308, 0.45f, COL_DIM, hint);
+    int strength = osGetWifiStrength();
+    for (int i = 0; i < 3; i++)
+        ui_rect(5 + i * 5, 11 - i * 3, 4, 4 + i * 3, i < strength ? COL_BLUE : DOT_COLOR);
+    ui_round(24, 3, 70, 12, 5, strength ? COL_BLUE : TAB_COLOR);
+    text_fit_center(59, 2, 66, 0.38f, COL_WHITE, tr(strength ? STR_ONLINE_STATE : STR_OFFLINE_STATE));
+
+    time_t now = time(NULL);
+    struct tm *t = localtime(&now);
+    char clock[32];
+    if (t) {
+        snprintf(clock, sizeof(clock), "%02d/%02d  %02d:%02d", t->tm_mday, t->tm_mon + 1, t->tm_hour,
+                 t->tm_min);
+        ui_text_right(362, 2, 0.42f, COL_TEXT, clock);
+    }
+    if (!batteryRead || osGetTime() - batteryRead > 5000) {
+        PTMU_GetBatteryLevel(&battery);
+        batteryRead = osGetTime();
+    }
+    ui_round(368, 3, 26, 12, 2, COL_TEXT);
+    ui_rect(394, 6, 3, 6, COL_TEXT);
+    ui_rect(370, 5, 22, 8, BG_LIGHT);
+    int cells = battery > 4 ? 4 : battery ? battery : 1;
+    for (int i = 0; i < cells; i++)
+        ui_rect(371 + i * 5.3f, 6, 4, 6, battery > 1 ? COL_GREEN : COL_RED);
+}
+
+void ui_top_plain(void) { background(400); }
+
+void ui_top(void)
+{
+    background(400);
+    status_bar();
+}
+
+void ui_bottom(void) { background(320); }
+
+void ui_dots(float y)
+{
+    for (int x = 20; x <= 380; x += 9) ui_rect(x, y, 3, 3, DOT_COLOR);
+}
+
+void ui_title(Icon icon, const char *title)
+{
+    char out[96];
+    fit(title, 320, 0.68f, out, sizeof(out));
+    float w = ui_text_width(out, 0.68f) + (icon == ICON_NONE ? 0 : 28);
+    float x = 200 - w / 2;
+    if (icon != ICON_NONE) {
+        ui_icon(icon, x + 10, 31, 20, ui_icon_color(icon));
+        x += 28;
+    }
+    ui_text(x, 21, 0.68f, COL_ACCENT, out);
+    ui_dots(46);
+}
+
+void ui_hint(const char *hint)
+{
+    text_fit_center(200, 224, 390, 0.4f, COL_DIM, hint);
+}
+
+void ui_panel(float x, float y, float w, float h)
+{
+    ui_round(x, y, w, h, 7, COL_PANEL);
+}
+
+void ui_badge(float x, float y, float w, const char *label)
+{
+    ui_round(x, y, w, 15, 3, COL_BLUE);
+    text_fit_center(x + w / 2, y + 1, w - 6, 0.4f, COL_WHITE, label);
+}
+
+/* The body of a glossy button; the selected one gets a breathing green ring. */
+static void plate(float x, float y, float w, float h, bool selected)
+{
+    float r = h > 40 ? 9 : 7;
+    ui_round(x + 1, y + 3, w - 2, h, r, BTN_SHADOW);
+    if (selected) {
+        float grow = (osGetTime() / 450) % 2 ? 3.0f : 2.5f;
+        ui_round(x - grow, y - grow, w + 2 * grow, h + 2 * grow, r + grow, COL_SELECT);
+    } else {
+        ui_round(x, y, w, h, r, BTN_EDGE);
+    }
+    ui_round(x + 1.5f, y + 1.5f, w - 3, h - 3, r - 1.5f, BTN_LIGHT);
+    float corner = r - 2;
+    gradient(x + 2, y + h * 0.45f, w - 4, h * 0.55f - 2 - corner, BTN_LIGHT, BTN_DARK);
+    ui_round(x + 2, y + h - 2 - 2 * corner, w - 4, 2 * corner, corner, BTN_DARK);
+}
+
+void ui_button(float x, float y, float w, float h, const char *label, Icon icon, bool selected)
+{
+    plate(x, y, w, h, selected);
+    if (icon != ICON_NONE && h >= 50) {
+        ui_icon(icon, x + w / 2, y + h / 2 - 11, h > 70 ? 34 : 24, ui_icon_color(icon));
+        text_fit_center(x + w / 2, y + h - 23, w - 10, 0.48f, COL_TEXT, label);
+    } else if (icon != ICON_NONE) {
+        ui_icon(icon, x + 18, y + h / 2, 17, ui_icon_color(icon));
+        text_fit_center(x + w / 2 + 12, y + h / 2 - 8, w - 40, 0.5f, COL_TEXT, label);
+    } else {
+        text_fit_center(x + w / 2, y + h / 2 - 8, w - 12, 0.52f, COL_TEXT, label);
+    }
+}
+
+void ui_tabs(const char *left, const char *right)
+{
+    if (left) {
+        ui_round(-8, TAB_Y, 118, 38, 9, TAB_COLOR);
+        text_fit_center(52, TAB_Y + 6, 100, 0.52f, COL_WHITE, left);
+    }
+    if (right) {
+        ui_round(210, TAB_Y, 118, 38, 9, TAB_COLOR);
+        text_fit_center(268, TAB_Y + 6, 100, 0.52f, COL_WHITE, right);
+    }
+}
+
+bool ui_touched(u32 down, float x, float y, float w, float h)
+{
+    if (!(down & KEY_TOUCH)) return false;
+    touchPosition touch;
+    hidTouchRead(&touch);
+    return touch.px >= x && touch.px < x + w && touch.py >= y && touch.py < y + h;
+}
+
+int ui_tab_touched(u32 down)
+{
+    if (ui_touched(down, 0, TAB_Y, 112, 28)) return 1;
+    if (ui_touched(down, 208, TAB_Y, 112, 28)) return 2;
+    return 0;
 }
 
 void ui_format_size(uint64_t bytes, char *out, size_t size)
@@ -146,12 +319,15 @@ void ui_format_size(uint64_t bytes, char *out, size_t size)
         snprintf(out, size, "%u B", (unsigned)bytes);
 }
 
+/* ---- lists ---- */
+
 static void list_clamp(UiList *l)
 {
     if (l->sel >= l->count) l->sel = l->count - 1;
     if (l->sel < 0) l->sel = 0;
     if (l->sel < l->scroll) l->scroll = l->sel;
     if (l->sel >= l->scroll + ROWS) l->scroll = l->sel - ROWS + 1;
+    if (l->scroll > l->count - ROWS) l->scroll = l->count - ROWS;
     if (l->scroll < 0) l->scroll = 0;
 }
 
@@ -160,30 +336,49 @@ static void list_draw(UiList *l)
     ui_begin();
     ui_top();
     if (l->top) l->top(l->ctx, l->count ? l->sel : -1);
-    else ui_header(l->title);
+    else ui_title(ICON_NONE, l->title);
+    ui_hint(l->hint);
 
     ui_bottom();
-    ui_rect(0, 0, 320, 24, COL_PANEL);
-    ui_text_fit(8, 4, 250, 0.55f, COL_TEXT, l->title);
+    text_fit_center(160, 4, 250, 0.5f, COL_TEXT, l->title);
     if (l->count) {
         char pos[32];
         snprintf(pos, sizeof(pos), "%d/%d", l->sel + 1, l->count);
-        ui_text(270, 6, 0.42f, COL_DIM, pos);
+        ui_text_right(316, 6, 0.36f, COL_DIM, pos);
     } else {
-        ui_text_center(160, 100, 0.55f, COL_DIM, tr(STR_EMPTY));
+        ui_panel(30, 70, 260, 70);
+        ui_text_center(160, 96, 0.55f, COL_DIM, tr(STR_EMPTY));
     }
+    bool scrolls = l->count > ROWS;
+    float width = scrolls ? 296 : 306;
     for (int i = 0; i < ROWS && l->scroll + i < l->count; i++) {
         int index = l->scroll + i;
         float y = LIST_Y + i * ROW_H;
         char label[300] = "", right[48] = "";
         bool marked = false;
         l->row(l->ctx, index, label, sizeof(label), right, sizeof(right), &marked);
-        ui_rect(4, y, 312, ROW_H - 2, index == l->sel ? COL_ACCENT : COL_PANEL);
-        if (marked) ui_rect(4, y, 5, ROW_H - 2, COL_WARN);
-        ui_text_fit(14, y + 3, right[0] ? 222 : 296, 0.5f, COL_TEXT, label);
-        if (right[0]) ui_text_fit(244, y + 4, 68, 0.42f, index == l->sel ? COL_TEXT : COL_DIM, right);
+        plate(7, y, width, ROW_H - 4, index == l->sel);
+        if (marked) ui_round(9, y + 3, 6, ROW_H - 10, 3, COL_ORANGE);
+        float x = 18;
+        Icon icon = l->icon ? l->icon(l->ctx, index) : ICON_NONE;
+        if (icon != ICON_NONE) {
+            ui_icon(icon, x + 9, y + 13, 17, ui_icon_color(icon));
+            x += 25;
+        }
+        float used = right[0] ? ui_text_width(right, 0.4f) : 0;
+        if (used > 90) used = 90;
+        ui_text_fit(x, y + 5, 7 + width - x - used - 18, 0.5f, COL_TEXT, label);
+        if (right[0]) ui_text_right(7 + width - 9, y + 7, 0.4f, COL_DIM, right);
     }
-    ui_footer(l->hint);
+    if (scrolls) {
+        float track = ROWS * ROW_H - 4;
+        float bar = track * ROWS / l->count;
+        if (bar < 16) bar = 16;
+        float at = LIST_Y + (track - bar) * l->scroll / (l->count - ROWS);
+        ui_round(309, LIST_Y, 7, track, 3, COL_PANEL);
+        ui_round(309, at, 7, bar, 3, BTN_EDGE);
+    }
+    ui_tabs(tr(STR_BACK), l->action);
     ui_end();
 }
 
@@ -202,15 +397,16 @@ u32 ui_list_run(UiList *l)
             if (repeat & KEY_LEFT) l->sel -= ROWS;
             list_clamp(l);
         }
-        if (down & KEY_TOUCH) {
+        int tab = ui_tab_touched(down);
+        if (tab == 1) return KEY_B;
+        if (tab == 2 && l->action) return KEY_Y;
+        if (ui_touched(down, 0, LIST_Y, 320, ROWS * ROW_H)) {
             touchPosition touch;
             hidTouchRead(&touch);
-            if (touch.py >= LIST_Y && touch.py < LIST_Y + ROWS * ROW_H) {
-                int index = l->scroll + (touch.py - LIST_Y) / ROW_H;
-                if (index < l->count) {
-                    if (index == l->sel) return KEY_A;
-                    l->sel = index;
-                }
+            int index = l->scroll + (touch.py - LIST_Y) / ROW_H;
+            if (index < l->count) {
+                if (index == l->sel) return KEY_A;
+                l->sel = index;
             }
         }
         if ((down & KEY_A) && l->count) return KEY_A;
@@ -223,7 +419,7 @@ u32 ui_list_run(UiList *l)
     return 0;
 }
 
-typedef struct { const char *const *items; } MenuCtx;
+typedef struct { const char *const *items; const char *title; } MenuCtx;
 
 static void menu_row(void *ctx, int i, char *label, size_t ln, char *right, size_t rn, bool *marked)
 {
@@ -231,11 +427,21 @@ static void menu_row(void *ctx, int i, char *label, size_t ln, char *right, size
     snprintf(label, ln, "%s", ((MenuCtx *)ctx)->items[i]);
 }
 
+static void menu_top(void *ctx, int sel)
+{
+    MenuCtx *m = ctx;
+    ui_title(ICON_NONE, m->title);
+    if (sel >= 0) {
+        ui_panel(30, 90, 340, 50);
+        text_fit_center(200, 105, 320, 0.62f, COL_TEXT, m->items[sel]);
+    }
+}
+
 int ui_menu(const char *title, const char *const *items, int count)
 {
-    MenuCtx ctx = { items };
+    MenuCtx ctx = { items, title };
     UiList list = { .title = title, .hint = tr(STR_HINT_MENU), .count = count,
-                    .ctx = &ctx, .row = menu_row };
+                    .ctx = &ctx, .row = menu_row, .top = menu_top };
     for (;;) {
         u32 key = ui_list_run(&list);
         if (key == KEY_A) return list.sel;
@@ -243,36 +449,125 @@ int ui_menu(const char *title, const char *const *items, int count)
     }
 }
 
-static void dialog_frame(const char *title, const char *text, const char *hint)
+/* ---- the grid of big buttons ---- */
+
+static void cell(int count, int i, float *x, float *y, float *w, float *h)
+{
+    int columns = count <= 4 ? 2 : 3;
+    int rows = (count + columns - 1) / columns;
+    *w = columns == 2 ? 144 : 96;
+    *h = rows == 1 ? 120 : 88;
+    int inRow = count - (i / columns) * columns;
+    if (inRow > columns) inRow = columns;
+    float gap = 8;
+    float left = 160 - (inRow * *w + (inRow - 1) * gap) / 2;
+    float top = 106 - (rows * *h + (rows - 1) * gap) / 2;
+    *x = left + (i % columns) * (*w + gap);
+    *y = top + (i / columns) * (*h + gap);
+}
+
+int ui_grid(UiGrid *g)
+{
+    int columns = g->count <= 4 ? 2 : 3;
+    if (g->sel < 0 || g->sel >= g->count) g->sel = 0;
+    while (!g_quit) {
+        ui_begin();
+        ui_top();
+        if (g->top) g->top(g->ctx, g->sel);
+        ui_bottom();
+        for (int i = 0; i < g->count; i++) {
+            float x, y, w, h;
+            cell(g->count, i, &x, &y, &w, &h);
+            ui_button(x, y, w, h, g->choices[i].label, g->choices[i].icon, i == g->sel);
+        }
+        if (g->exitLabel) {
+            ui_round(20, TAB_Y, 280, 38, 9, TAB_COLOR);
+            ui_round(100, TAB_Y + 7, 46, 14, 3, COL_WHITE);
+            text_fit_center(123, TAB_Y + 7, 42, 0.38f, TAB_COLOR, "START");
+            ui_text(154, TAB_Y + 6, 0.52f, COL_WHITE, g->exitLabel);
+        } else {
+            ui_tabs(tr(STR_BACK), NULL);
+        }
+        ui_end();
+
+        hidScanInput();
+        u32 down = hidKeysDown(), repeat = hidKeysDownRepeat();
+        if (repeat & KEY_RIGHT) g->sel = (g->sel + 1) % g->count;
+        if (repeat & KEY_LEFT) g->sel = (g->sel + g->count - 1) % g->count;
+        if ((repeat & KEY_DOWN) && g->sel + columns < g->count) g->sel += columns;
+        else if ((repeat & KEY_DOWN) && g->sel / columns < (g->count - 1) / columns) g->sel = g->count - 1;
+        if ((repeat & KEY_UP) && g->sel >= columns) g->sel -= columns;
+        for (int i = 0; i < g->count; i++) {
+            float x, y, w, h;
+            cell(g->count, i, &x, &y, &w, &h);
+            if (ui_touched(down, x, y, w, h)) {
+                g->sel = i;
+                return i;
+            }
+        }
+        if (down & KEY_A) return g->sel;
+        if (g->exitLabel) {
+            if ((down & KEY_START) || ui_touched(down, 20, TAB_Y, 280, 28)) return -1;
+        } else if ((down & KEY_B) || ui_tab_touched(down) == 1) {
+            return -1;
+        }
+    }
+    return -1;
+}
+
+/* ---- dialogs ---- */
+
+typedef struct { const char *label; u32 key; float y; } Option;
+
+static int options_of(const char *a, const char *y, const char *b, Option *out)
+{
+    int n = 0;
+    if (a) out[n++] = (Option){ a, KEY_A, 0 };
+    if (y) out[n++] = (Option){ y, KEY_Y, 0 };
+    if (b) out[n++] = (Option){ b, KEY_B, 0 };
+    float top = 112 - (n * 46 - 8) / 2.0f;
+    for (int i = 0; i < n; i++) out[i].y = top + i * 46;
+    return n;
+}
+
+static void dialog_frame(const char *title, const char *text, const Option *options, int count)
 {
     ui_begin();
     ui_top();
-    ui_header(title);
-    ui_text_wrap(16, 44, 368, 0.55f, COL_TEXT, text);
+    ui_title(ICON_NONE, title);
+    ui_panel(16, 58, 368, 158);
+    ui_text_wrap(28, 68, 344, 0.52f, COL_TEXT, text);
     ui_bottom();
-    ui_footer(hint);
+    for (int i = 0; i < count; i++)
+        ui_button(40, options[i].y, 240, 36, options[i].label, ICON_NONE, i == 0);
     ui_end();
 }
 
-u32 ui_dialog(const char *title, const char *text, const char *hint, u32 mask)
+u32 ui_dialog(const char *title, const char *text, const char *a, const char *y, const char *b)
 {
+    Option options[3];
+    int count = options_of(a, y, b, options);
     while (!g_quit) {
-        dialog_frame(title, text, hint);
+        dialog_frame(title, text, options, count);
         hidScanInput();
-        u32 down = hidKeysDown() & mask;
-        if (down) return down;
+        u32 down = hidKeysDown();
+        for (int i = 0; i < count; i++)
+            if ((down & options[i].key) || ui_touched(down, 40, options[i].y, 240, 36))
+                return options[i].key;
+        /* a message with one button can also be closed with B */
+        if (count == 1 && (down & KEY_B)) return KEY_A;
     }
     return 0;
 }
 
 void ui_status(const char *title, const char *text)
 {
-    dialog_frame(title, text, "");
+    dialog_frame(title, text, NULL, 0);
 }
 
 void ui_message(const char *title, const char *text)
 {
-    ui_dialog(title, text, tr(STR_HINT_OK), KEY_A | KEY_B);
+    ui_dialog(title, text, tr(STR_OK), NULL, NULL);
 }
 
 void ui_error(const char *text)
@@ -282,24 +577,17 @@ void ui_error(const char *text)
 
 bool ui_confirm(const char *title, const char *text)
 {
-    return (ui_dialog(title, text, tr(STR_HINT_CONFIRM), KEY_A | KEY_B) & KEY_A) != 0;
+    return ui_dialog(title, text, tr(STR_YES), NULL, tr(STR_NO)) == KEY_A;
 }
 
-bool ui_keyboard(const char *hint, const char *initial, char *out, size_t size)
-{
-    SwkbdState swkbd;
-    swkbdInit(&swkbd, SWKBD_TYPE_NORMAL, 2, (int)size / 3);
-    swkbdSetHintText(&swkbd, hint);
-    if (initial) swkbdSetInitialText(&swkbd, initial);
-    swkbdSetValidation(&swkbd, SWKBD_NOTEMPTY_NOTBLANK, 0, 0);
-    SwkbdButton button = swkbdInputText(&swkbd, out, size);
-    return button == SWKBD_BUTTON_RIGHT;
-}
+/* ---- progress ---- */
 
 void ui_progress_begin(void)
 {
     cancelRequested = false;
     lastDraw = 0;
+    progressStart = osGetTime();
+    progressLast = 0;
 }
 
 bool ui_progress(const char *title, const char *detail, uint64_t done, uint64_t total)
@@ -307,31 +595,55 @@ bool ui_progress(const char *title, const char *detail, uint64_t done, uint64_t 
     u64 now = osGetTime();
     if (now - lastDraw < 66) return cancelRequested || g_quit;
     lastDraw = now;
+    /* a new file within the same job starts its speed over */
+    if (done < progressLast) progressStart = now;
+    progressLast = done;
 
-    char line[96], a[24], b[24];
+    char amount[64] = "", percent[16] = "", speed[80] = "", a[24], b[24];
     ui_format_size(done, a, sizeof(a));
     if (total) {
         ui_format_size(total, b, sizeof(b));
-        snprintf(line, sizeof(line), "%s / %s  (%u%%)", a, b, (unsigned)(done * 100 / total));
-    } else {
-        snprintf(line, sizeof(line), "%s", a);
+        snprintf(amount, sizeof(amount), "%s / %s", a, b);
+        snprintf(percent, sizeof(percent), "%u%%", (unsigned)(done >= total ? 100 : done * 100 / total));
+    } else if (done) {
+        snprintf(amount, sizeof(amount), "%s", a);
+    }
+    u64 elapsed = now - progressStart;
+    if (elapsed > 1000 && done) {
+        uint64_t rate = done * 1000 / elapsed;
+        ui_format_size(rate, b, sizeof(b));
+        if (total > done && rate)
+            snprintf(speed, sizeof(speed), "%s/s  -  %us", b, (unsigned)((total - done) / rate));
+        else
+            snprintf(speed, sizeof(speed), "%s/s", b);
     }
 
     ui_begin();
     ui_top();
-    ui_header(title);
-    ui_text_fit(16, 60, 368, 0.55f, COL_TEXT, detail);
-    ui_rect(16, 110, 368, 18, COL_PANEL);
-    if (total) {
-        float part = done >= total ? 1.0f : (float)done / (float)total;
-        ui_rect(16, 110, 368 * part, 18, COL_ACCENT);
+    ui_title(ICON_DOWNLOAD, title);
+    ui_panel(16, 60, 368, 148);
+    ui_text_fit(30, 72, 340, 0.55f, COL_TEXT, detail);
+    ui_round(30, 106, 340, 18, 8, BTN_SHADOW);
+    float part = total ? (done >= total ? 1.0f : (float)done / (float)total) : 0;
+    if (total && part > 0) {
+        float w = 16 + 324 * part;
+        ui_round(30, 106, w, 18, 8, COL_ORANGE);
+        ui_round(33, 108, w - 6, 7, 3, RGB(0xff, 0xc0, 0x45));
+    } else if (!total) {
+        ui_round(30 + (now / 6) % 280, 106, 60, 18, 8, COL_ORANGE);
     }
-    ui_text_center(200, 138, 0.5f, COL_DIM, line);
+    ui_text(30, 134, 0.55f, COL_TEXT, amount);
+    ui_text_right(370, 134, 0.55f, COL_TEXT, percent);
+    ui_text(30, 160, 0.48f, COL_DIM, speed);
+    ui_hint(tr(STR_HINT_CANCEL));
     ui_bottom();
-    ui_footer(tr(STR_HINT_CANCEL));
+    ui_panel(24, 40, 272, 70);
+    ui_text_wrap(36, 50, 248, 0.46f, COL_DIM, tr(STR_DONT_CLOSE));
+    ui_button(60, 140, 200, 40, tr(STR_CANCEL), ICON_NONE, false);
     ui_end();
 
     hidScanInput();
-    if ((hidKeysDown() | hidKeysHeld()) & KEY_B) cancelRequested = true;
+    u32 down = hidKeysDown() | hidKeysHeld();
+    if ((down & KEY_B) || ui_touched(hidKeysDown(), 60, 140, 200, 40)) cancelRequested = true;
     return cancelRequested || g_quit;
 }

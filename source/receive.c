@@ -21,12 +21,18 @@ static void screen(const char *address)
 {
     ui_begin();
     ui_top();
-    ui_header(tr(STR_RECEIVE));
-    ui_text_wrap(16, 44, 368, 0.55f, COL_TEXT, tr(STR_RECEIVE_HELP));
-    ui_text_center(200, 120, 1.0f, COL_ACCENT, address);
-    ui_text_center(200, 155, 0.5f, COL_DIM, "5000");
+    ui_title(ICON_RECEIVE, tr(STR_RECEIVE));
+    ui_panel(16, 58, 368, 156);
+    ui_text_wrap(30, 66, 340, 0.5f, COL_TEXT, tr(STR_RECEIVE_HELP));
+    ui_text_center(200, 134, 0.95f, COL_ACCENT, address);
+    ui_text_center(200, 172, 0.5f, COL_DIM, "5000");
     ui_bottom();
-    ui_footer(tr(STR_HINT_MENU));
+    ui_panel(24, 50, 272, 110);
+    u64 beat = osGetTime() / 250;
+    for (int i = 0; i < 3; i++)
+        ui_round(128 + i * 24, 86, 16, 16, 8, (int)(beat % 3) == i ? COL_ACCENT : COL_DIM);
+    ui_text_center(160, 120, 0.5f, COL_DIM, "...");
+    ui_tabs(tr(STR_BACK), NULL);
     ui_end();
 }
 
@@ -113,7 +119,8 @@ void screen_receive(void)
     while (!g_quit) {
         screen(address);
         hidScanInput();
-        if (hidKeysDown() & KEY_B) break;
+        u32 down = hidKeysDown();
+        if ((down & KEY_B) || ui_tab_touched(down) == 1) break;
         int client = accept(server, NULL, NULL);
         if (client < 0) continue;
         fcntl(client, F_SETFL, fcntl(client, F_GETFL, 0) | O_NONBLOCK);

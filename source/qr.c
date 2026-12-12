@@ -111,15 +111,18 @@ static bool scan(char *url, size_t size)
         }
 
         ui_begin();
-        ui_top();
+        ui_top_plain();
         C2D_Image image = { &tex, &sub };
         C2D_DrawImageAt(image, 0, 0, 0.5f, NULL, 1.0f, 1.0f);
         ui_bottom();
-        ui_text_wrap(16, 90, 288, 0.55f, COL_TEXT, tr(STR_QR_HINT));
-        ui_footer(tr(STR_HINT_MENU));
+        ui_panel(24, 40, 272, 140);
+        ui_icon(ICON_QR, 160, 90, 56, COL_BLUE);
+        ui_text_center(160, 134, 0.5f, COL_TEXT, tr(STR_QR_HINT));
+        ui_tabs(tr(STR_BACK), NULL);
         ui_end();
         hidScanInput();
-        if (hidKeysDown() & KEY_B) break;
+        u32 down = hidKeysDown();
+        if ((down & KEY_B) || ui_tab_touched(down) == 1) break;
     }
     CAMU_StopCapture(PORT_CAM1);
     CAMU_Activate(SELECT_NONE);

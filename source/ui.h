@@ -1,32 +1,68 @@
+/* The interface, in the style of the console's own menus. */
 #pragma once
 #include "app.h"
 #include <citro2d.h>
 
-#define COL_BG     C2D_Color32(0x12, 0x14, 0x1d, 0xff)
-#define COL_PANEL  C2D_Color32(0x1e, 0x22, 0x31, 0xff)
-#define COL_ACCENT C2D_Color32(0x7c, 0x5c, 0xff, 0xff)
-#define COL_TEXT   C2D_Color32(0xf2, 0xf3, 0xf8, 0xff)
-#define COL_DIM    C2D_Color32(0x98, 0x9e, 0xb3, 0xff)
-#define COL_WARN   C2D_Color32(0xff, 0xc8, 0x4a, 0xff)
-#define COL_OK     C2D_Color32(0x4c, 0xd9, 0x8a, 0xff)
+#define RGB(r, g, b) C2D_Color32(r, g, b, 0xff)
+#define COL_TEXT   RGB(0x52, 0x4b, 0x41)
+#define COL_DIM    RGB(0x87, 0x7e, 0x60)
+#define COL_PANEL  RGB(0xe2, 0xd8, 0x9e)
+#define COL_ACCENT RGB(0x66, 0x46, 0xd9)
+#define COL_BLUE   RGB(0x2b, 0x8c, 0xbd)
+#define COL_GREEN  RGB(0x1f, 0x9a, 0x66)
+#define COL_PINK   RGB(0xbd, 0x4f, 0x9c)
+#define COL_RED    RGB(0xd2, 0x55, 0x3a)
+#define COL_ORANGE RGB(0xe0, 0x84, 0x14)
+#define COL_GOLD   RGB(0xb9, 0x92, 0x14)
+#define COL_SELECT RGB(0x35, 0xd6, 0x74)
+#define COL_WHITE  RGB(0xff, 0xff, 0xff)
+#define COL_WARN   COL_ORANGE
+#define COL_OK     COL_GREEN
+
+typedef enum {
+    ICON_NONE = -1,
+    ICON_GAME, ICON_APPS, ICON_FOLDER, ICON_GEAR, ICON_QR, ICON_GLOBE, ICON_RECEIVE,
+    ICON_TITLES, ICON_SD, ICON_CUBE, ICON_FILE, ICON_ZIP, ICON_STAR, ICON_DOWNLOAD,
+    ICON_LANG, ICON_BELL, ICON_TRASH, ICON_FLASK, ICON_UPDATE, ICON_INFO, ICON_PLAY
+} Icon;
+
+void ui_icon(Icon icon, float cx, float cy, float size, u32 color);
+u32 ui_icon_color(Icon icon);
 
 void ui_init(void);
 void ui_exit(void);
 
 /* One frame: ui_begin, ui_top, draw, ui_bottom, draw, ui_end. */
 void ui_begin(void);
-void ui_top(void);
+void ui_top(void);       /* background and status bar */
+void ui_top_plain(void); /* background only */
 void ui_bottom(void);
 void ui_end(void);
 
 void ui_rect(float x, float y, float w, float h, u32 color);
+void ui_round(float x, float y, float w, float h, float r, u32 color);
+void ui_panel(float x, float y, float w, float h);
+void ui_button(float x, float y, float w, float h, const char *label, Icon icon, bool selected);
+/* A small blue label, as in the system's detail pages. */
+void ui_badge(float x, float y, float w, const char *label);
 void ui_text(float x, float y, float scale, u32 color, const char *text);
 void ui_text_center(float cx, float y, float scale, u32 color, const char *text);
+void ui_text_right(float x, float y, float scale, u32 color, const char *text);
+float ui_text_width(const char *text, float scale);
 /* Cut with "..." so it is never wider than maxw. */
 void ui_text_fit(float x, float y, float maxw, float scale, u32 color, const char *text);
 void ui_text_wrap(float x, float y, float maxw, float scale, u32 color, const char *text);
-void ui_header(const char *title);
-void ui_footer(const char *hint);
+/* Title of the top screen, with its icon and a dotted line. */
+void ui_title(Icon icon, const char *title);
+void ui_dots(float y);
+/* A line of controls at the bottom of the top screen. */
+void ui_hint(const char *hint);
+/* Grey tabs at the bottom corners of the lower screen; NULL to leave out. */
+void ui_tabs(const char *left, const char *right);
+/* 1 = left tab touched this frame, 2 = right tab, 0 = neither. */
+int ui_tab_touched(u32 down);
+/* true if the frame's touch landed inside the rectangle */
+bool ui_touched(u32 down, float x, float y, float w, float h);
 
 typedef struct UiList {
     const char *title;
@@ -36,20 +72,40 @@ typedef struct UiList {
     int scroll;
     void *ctx;
     void (*row)(void *ctx, int i, char *label, size_t ln, char *right, size_t rn, bool *marked);
+    Icon (*icon)(void *ctx, int i);
     void (*top)(void *ctx, int sel);
+    const char *action; /* right tab label, pressed as Y */
 } UiList;
 
 /* Runs until a button other than movement is pressed and returns it
    (KEY_A, KEY_B, KEY_X, KEY_Y, KEY_SELECT or KEY_START). 0 = quit. */
 u32 ui_list_run(UiList *list);
 
+typedef struct {
+    const char *label;
+    Icon icon;
+} UiChoice;
+
+typedef struct {
+    UiChoice choices[6];
+    int count;
+    int sel;
+    const char *exitLabel; /* bottom bar; NULL = "back" tab */
+    void *ctx;
+    void (*top)(void *ctx, int sel);
+} UiGrid;
+
+/* Big buttons on the lower screen. Returns the chosen index, or -1. */
+int ui_grid(UiGrid *grid);
+
 /* Returns the chosen index, or -1. */
 int ui_menu(const char *title, const char *const *items, int count);
-/* Waits for one of the keys in mask and returns it. 0 = quit. */
-u32 ui_dialog(const char *title, const char *text, const char *hint, u32 mask);
+/* a, y, b label the buttons; NULL leaves one out. Returns the key, 0 = quit. */
+u32 ui_dialog(const char *title, const char *text, const char *a, const char *y, const char *b);
 void ui_message(const char *title, const char *text);
 void ui_error(const char *text);
 bool ui_confirm(const char *title, const char *text);
+/* The app's own on-screen keyboard. false if cancelled. */
 bool ui_keyboard(const char *hint, const char *initial, char *out, size_t size);
 /* Shows one frame with a message, without waiting. */
 void ui_status(const char *title, const char *text);

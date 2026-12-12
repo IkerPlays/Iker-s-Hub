@@ -19,13 +19,29 @@ static void row(void *ctx, int i, char *label, size_t ln, char *right, size_t rn
     if (i == SET_DEV) snprintf(right, rn, "%s", tr(g_config.devbuilds ? STR_ON : STR_OFF));
 }
 
-static void top(void *ctx, int sel)
+static Icon icon(void *ctx, int i)
 {
     (void)ctx;
-    ui_header(tr(STR_SETTINGS));
-    ui_text_center(200, 80, 0.9f, COL_ACCENT, "Iker's Hub");
-    ui_text_center(200, 112, 0.5f, COL_DIM, "v" APP_VERSION);
-    if (sel == SET_SERVER) ui_text_wrap(16, 150, 368, 0.45f, COL_TEXT, g_config.server);
+    static const Icon icons[SET_COUNT] = {
+        ICON_LANG, ICON_BELL, ICON_TRASH, ICON_FLASK, ICON_GLOBE, ICON_UPDATE, ICON_INFO
+    };
+    return icons[i];
+}
+
+static void top(void *ctx, int sel)
+{
+    ui_title(ICON_GEAR, tr(STR_SETTINGS));
+    ui_panel(20, 62, 360, 150);
+    if (sel >= 0) {
+        ui_icon(icon(ctx, sel), 200, 96, 40, ui_icon_color(icon(ctx, sel)));
+        char label[96] = "", right[16] = "";
+        bool marked = false;
+        row(ctx, sel, label, sizeof(label), right, sizeof(right), &marked);
+        ui_text_center(200, 126, 0.6f, COL_TEXT, label);
+        if (sel == SET_SERVER) ui_text_fit(32, 156, 336, 0.45f, COL_DIM, g_config.server);
+        else if (right[0]) ui_text_center(200, 154, 0.55f, COL_ACCENT, right);
+    }
+    ui_text_center(200, 188, 0.42f, COL_DIM, "Iker's Hub " APP_VERSION);
 }
 
 void screen_settings(void)
@@ -33,7 +49,7 @@ void screen_settings(void)
     int sel = 0;
     while (!g_quit) {
         UiList list = { .title = tr(STR_SETTINGS), .hint = tr(STR_HINT_MENU), .count = SET_COUNT,
-                        .sel = sel, .row = row, .top = top };
+                        .sel = sel, .row = row, .icon = icon, .top = top };
         u32 key = ui_list_run(&list);
         if (key == KEY_B || key == 0) return;
         if (key != KEY_A) continue;

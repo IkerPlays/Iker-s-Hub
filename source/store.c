@@ -115,28 +115,47 @@ static void detail_row(void *ctx, int i, char *label, size_t ln, char *right, si
     (void)marked;
 }
 
+static Icon kind_icon(const Item *item)
+{
+    return item->type ? ICON_APPS : ICON_GAME;
+}
+
 static void item_info(const Item *item)
 {
-    char line[200];
-    const Installed *e = installed_find(item->id);
-    ui_header(item->name);
-    snprintf(line, sizeof(line), "%s: %s", tr(STR_BY), item->author[0] ? item->author : "?");
-    ui_text_fit(10, 34, 380, 0.48f, COL_DIM, line);
-    if (item->version[0]) {
-        snprintf(line, sizeof(line), "%s: %s", tr(STR_VERSION), item->version);
-        ui_text_fit(10, 50, 250, 0.48f, COL_DIM, line);
-    }
-    const Installed *old = NULL;
-    if (has_update(item, &old)) ui_text(290, 50, 0.48f, COL_WARN, tr(STR_UPDATE_AVAILABLE));
-    else if (e && installed_present(e)) ui_text(290, 50, 0.48f, COL_OK, tr(STR_INSTALLED));
-    ui_rect(10, 70, 380, 1, COL_PANEL);
-    ui_text_wrap(10, 78, 380, 0.48f, COL_TEXT, item->description);
+    char line[96], size[24];
+    const Installed *e = installed_find(item->id), *old = NULL;
+    ui_dots(22);
+    ui_panel(12, 30, 376, 188);
+    ui_round(22, 40, 44, 44, 8, ui_icon_color(kind_icon(item)));
+    ui_round(25, 43, 38, 38, 6, RGB(0xfa, 0xf7, 0xe8));
+    ui_icon(kind_icon(item), 44, 62, 28, ui_icon_color(kind_icon(item)));
+    ui_text_fit(76, 40, 300, 0.66f, COL_TEXT, item->name);
+    ui_text_fit(76, 64, 300, 0.45f, COL_DIM, item->author[0] ? item->author : "?");
+
+    ui_badge(22, 92, 66, tr(STR_VERSION));
+    ui_text_fit(94, 91, 130, 0.45f, COL_TEXT, item->version[0] ? item->version : "-");
+    const Download *file = item->cia.url[0] ? &item->cia : &item->dsx;
+    if (file->size) ui_format_size(file->size, size, sizeof(size));
+    else snprintf(size, sizeof(size), "-");
+    ui_badge(232, 92, 60, tr(STR_SIZE));
+    ui_text_fit(298, 91, 84, 0.45f, COL_TEXT, size);
+    snprintf(line, sizeof(line), "%s", "");
+    if (has_update(item, &old)) snprintf(line, sizeof(line), "%s (%s %s)", tr(STR_UPDATE_AVAILABLE), tr(STR_YOU_HAVE), old->version);
+    else if (e && installed_present(e)) snprintf(line, sizeof(line), "%s", tr(STR_INSTALLED));
+    if (line[0]) ui_text_fit(22, 111, 356, 0.45f, old ? COL_ORANGE : COL_GREEN, line);
+    ui_text_wrap(22, 130, 356, 0.45f, COL_TEXT, item->description);
 }
 
 static void detail_top(void *ctx, int sel)
 {
     (void)sel;
     item_info(((Detail *)ctx)->item);
+}
+
+static Icon detail_icon(void *ctx, int i)
+{
+    static const Icon icons[] = { ICON_CUBE, ICON_DOWNLOAD, ICON_PLAY, ICON_TRASH };
+    return icons[((Detail *)ctx)->actions[i]];
 }
 
 static void show_item(const Item *item)
@@ -151,7 +170,7 @@ static void show_item(const Item *item)
         if (e) d.actions[d.count++] = ACT_FORGET;
 
         UiList list = { .title = item->name, .hint = tr(STR_HINT_MENU), .count = d.count,
-                        .sel = sel, .ctx = &d, .row = detail_row, .top = detail_top };
+                        .sel = sel, .ctx = &d, .row = detail_row, .icon = detail_icon, .top = detail_top };
         u32 key = ui_list_run(&list);
         if (key == KEY_B || key == 0) return;
         if (key != KEY_A) continue;
@@ -221,7 +240,13 @@ static void view_row(void *ctx, int i, char *label, size_t ln, char *right, size
 static void view_top(void *ctx, int sel)
 {
     if (sel >= 0) item_info(&catalog.items[view.map[sel]]);
-    else ui_header((const char *)ctx);
+    else ui_title(ICON_NONE, (const char *)ctx);
+}
+
+static Icon view_icon(void *ctx, int i)
+{
+    (void)ctx;
+    return kind_icon(&catalog.items[view.map[i]]);
 }
 
 static void show_list(int type, bool official)
@@ -233,7 +258,8 @@ static void show_list(int type, bool official)
         snprintf(title, sizeof(title), "%s - %s%s%s", tr(type ? STR_APPS : STR_GAMES),
                  tr(official ? STR_IKERS : STR_ONLINE), search[0] ? ": " : "", search);
         UiList list = { .title = title, .hint = tr(STR_HINT_STORE), .count = view.count,
-                        .sel = sel, .ctx = title, .row = view_row, .top = view_top };
+                        .sel = sel, .ctx = title, .row = view_row, .icon = view_icon,
+                        .top = view_top, .action = tr(STR_FIND) };
         u32 key = ui_list_run(&list);
         sel = list.sel;
         if (key == 0) return;
@@ -252,12 +278,24 @@ static void show_list(int type, bool official)
     }
 }
 
+static void source_top(void *ctx, int sel)
+{
+    int type = *(int *)ctx;
+    ui_title(type ? ICON_APPS : ICON_GAME, tr(type ? STR_APPS : STR_GAMES));
+    ui_panel(24, 74, 352, 104);
+    ui_icon(sel ? ICON_GLOBE : ICON_STAR, 200, 104, 34, ui_icon_color(sel ? ICON_GLOBE : ICON_STAR));
+    ui_text_center(200, 132, 0.52f, COL_TEXT, tr(sel ? STR_ONLINE_HELP : STR_IKERS_HELP));
+}
+
 void screen_store(int type)
 {
+    int sel = 0;
     while (!g_quit) {
-        const char *options[] = { tr(STR_IKERS), tr(STR_ONLINE) };
-        int choice = ui_menu(tr(type ? STR_APPS : STR_GAMES), options, 2);
+        UiGrid grid = { .choices = { { tr(STR_IKERS), ICON_STAR }, { tr(STR_ONLINE), ICON_GLOBE } },
+                        .count = 2, .sel = sel, .ctx = &type, .top = source_top };
+        int choice = ui_grid(&grid);
         if (choice < 0) return;
+        sel = choice;
         if (loaded || load_catalog(false)) show_list(type, choice == 0);
     }
 }
@@ -280,7 +318,7 @@ void screen_startup_updates(void)
                          catalog.items[pending[i]].name, catalog.items[pending[i]].version);
     if (count > 6) snprintf(text + used, sizeof(text) - used, "+%d", count - 6);
 
-    u32 key = ui_dialog(tr(STR_UPDATES_TITLE), text, tr(STR_HINT_UPDATES), KEY_A | KEY_B | KEY_Y);
+    u32 key = ui_dialog(tr(STR_UPDATES_TITLE), text, tr(STR_UPDATE_ALL), tr(STR_VIEW), tr(STR_LATER));
     if (key == KEY_A) {
         for (int i = 0; i < count && !g_quit; i++) {
             const Item *item = &catalog.items[pending[i]];
@@ -295,7 +333,7 @@ void screen_startup_updates(void)
         while (!g_quit) {
             UiList list = { .title = tr(STR_UPDATES_TITLE), .hint = tr(STR_HINT_MENU),
                             .count = view.count, .sel = sel, .ctx = (void *)tr(STR_UPDATES_TITLE),
-                            .row = view_row, .top = view_top };
+                            .row = view_row, .icon = view_icon, .top = view_top };
             u32 pressed = ui_list_run(&list);
             if (pressed == KEY_B || pressed == 0) break;
             sel = list.sel;

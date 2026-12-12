@@ -39,6 +39,8 @@ Las consolas solo reciben devbuilds con *Ajustes > Recibir devbuilds*.
 ## Controles
 
 - Listas: cruceta, A, B, o tocar (tocar dos veces abre).
+- Menús de botones: cruceta y A, o tocar.
+- Teclado (propio de la app): B borra, X espacio, Y mayúsculas, START acepta, SELECT cancela.
 - File Manager: X marca, Y abre las acciones, B sube de carpeta, START sale.
 - Recibir desde el PC: `sendurls.py` / `servefiles.py` de FBI, puerto 5000.
 
