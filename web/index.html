@@ -4,44 +4,28 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Iker's Hub</title>
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <header>
-    <h1>Iker's Hub <small>juegos y apps para 3DS</small></h1>
-    <nav>
-      <button data-view="store" class="active">Catálogo</button>
-      <button data-view="submit" id="submit-tab">Proponer</button>
-      <button data-view="admin" id="admin-tab" hidden>Admin</button>
-      <button data-view="account" id="account-tab">Entrar</button>
-    </nav>
+    <div class="bar-inner">
+      <a class="brand" href="/">Iker's Hub <small>3DS</small></a>
+      <nav>
+        <a href="/juegos">Juegos</a>
+        <a href="/apps">Apps</a>
+        <a href="/favoritos">Favoritos</a>
+        <a href="/proponer" id="submit-tab">Proponer</a>
+        <a href="/admin" id="admin-tab" hidden>Admin</a>
+        <a href="/cuenta" id="account-tab">Entrar</a>
+      </nav>
+    </div>
   </header>
 
   <main>
     <p id="notice" role="status" hidden></p>
     <button id="pending-banner" hidden></button>
 
-    <section id="store">
-      <div class="filters">
-        <div class="tabs" id="type-tabs">
-          <button data-type="game" class="active">Juegos</button>
-          <button data-type="app">Apps</button>
-        </div>
-        <div class="tabs" id="group-tabs">
-          <button data-group="iker" class="active">Iker's</button>
-          <button data-group="online">Online</button>
-        </div>
-        <input id="search" type="search" placeholder="Buscar">
-        <select id="sort" aria-label="Orden">
-          <option value="name">Por nombre</option>
-          <option value="popular">Populares</option>
-          <option value="recent">Recientes</option>
-        </select>
-      </div>
-      <div id="catalog" class="grid"></div>
-    </section>
-
-    <section id="item" hidden></section>
+    <section id="page"></section>
 
     <section id="submit" hidden>
       <h2 id="form-title">Proponer un juego o app</h2>
@@ -61,13 +45,16 @@
         <p class="hint" id="repo-note" role="status"></p>
         <label>Nombre <input name="name" required maxlength="60"></label>
         <label>Autor <input name="author" required maxlength="40"></label>
+        <label>Categoría
+          <select name="category"><option value="">Sin categoría</option></select>
+        </label>
         <label>Descripción <textarea name="description" maxlength="600" rows="4"></textarea></label>
         <label>Enlace al .cia (si no hay repositorio) <input name="cia_url" type="url" maxlength="700"></label>
         <label>Enlace al .3dsx (opcional) <input name="dsx_url" type="url" maxlength="700"></label>
         <label>Versión (si no hay repositorio) <input name="version" maxlength="40" placeholder="1.0"></label>
         <label>Icono (enlace a un PNG o JPG en GitHub, GitLab, Codeberg o Gitea) <input name="icon_url" type="url" maxlength="500"></label>
         <label>Capturas (hasta 4 enlaces, uno por línea) <textarea name="screenshots" rows="3"></textarea></label>
-        <p class="hint">Si los dejas vacíos se usan las imágenes del release que se llamen icon… y screenshot…</p>
+        <p class="hint">Si los dejas vacíos se buscan en el release, en el README y en las carpetas del repositorio (icon, logo, screenshots…).</p>
         <label class="check" id="official-row" hidden><input name="official" type="checkbox"> Mostrar en Iker's</label>
         <div class="row">
           <button type="submit" id="send">Enviar propuesta</button>
@@ -83,6 +70,8 @@
     <section id="admin" hidden>
       <h2>Propuestas pendientes</h2>
       <ul id="pending" class="list"></ul>
+      <h2 id="reports-title" hidden>Avisos de problemas</h2>
+      <ul id="reports" class="list"></ul>
       <h2>Catálogo</h2>
       <ul id="all" class="list"></ul>
     </section>
@@ -107,11 +96,24 @@
   <dialog id="qr-dialog">
     <h3 id="qr-name"></h3>
     <div id="qr"></div>
-    <p>Iker's Hub → File Manager → Escanear QR</p>
+    <p id="qr-help"></p>
     <form method="dialog"><button>Cerrar</button></form>
   </dialog>
 
+  <dialog id="report-dialog">
+    <form method="dialog">
+      <h3>Reportar</h3>
+      <label>¿Qué pasa? (se publica en un issue de GitHub)
+        <textarea name="reason" rows="4" maxlength="600" placeholder="La descarga está rota, no abre, no debería estar aquí…"></textarea>
+      </label>
+      <div class="row">
+        <button type="submit" value="send">Enviar</button>
+        <button value="cancel" formnovalidate>Cancelar</button>
+      </div>
+    </form>
+  </dialog>
+
   <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
-  <script type="module" src="app.js"></script>
+  <script type="module" src="/app.js"></script>
 </body>
 </html>

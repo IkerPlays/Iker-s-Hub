@@ -59,6 +59,7 @@ export default async (request) => {
   if (!row.icon_url && !has("icon_url")) delete row.icon_url;
   if (!row.screenshots.length && !has("screenshots")) delete row.screenshots;
   if (!row.target_item && !has("target_item")) delete row.target_item;
+  if (!row.category && !has("category")) delete row.category;
 
   if (row.target_item && !existing) {
     const owned = await rest(`items?id=eq.${row.target_item}&owner=eq.${encodeURIComponent(user.id)}&select=id`);

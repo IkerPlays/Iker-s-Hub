@@ -57,6 +57,57 @@ alter table public.submissions
   add column if not exists reject_reason text,
   add column if not exists updated_at    timestamptz not null default now();
 
+-- categories, the weekly pick and likes
+alter table public.items
+  add column if not exists category    text not null default '',
+  add column if not exists featured_at timestamptz,
+  add column if not exists likes       integer not null default 0,
+  add column if not exists dislikes    integer not null default 0;
+alter table public.submissions
+  add column if not exists category text not null default '';
+
+alter table public.items drop constraint if exists items_category;
+alter table public.items add constraint items_category check (category in
+  ('', 'action', 'adventure', 'platform', 'puzzle', 'racing', 'rpg', 'strategy', 'sports', 'emulator', 'utility', 'media', 'other'));
+alter table public.submissions drop constraint if exists submissions_category;
+alter table public.submissions add constraint submissions_category check (category in
+  ('', 'action', 'adventure', 'platform', 'puzzle', 'racing', 'rpg', 'strategy', 'sports', 'emulator', 'utility', 'media', 'other'));
+
+-- one like or dislike per account and entry
+create table if not exists public.ratings (
+  item_id uuid not null references public.items(id) on delete cascade,
+  user_id uuid not null default auth.uid() references auth.users(id) on delete cascade,
+  value   smallint not null check (value in (-1, 1)),
+  primary key (item_id, user_id)
+);
+
+create or replace function public.count_ratings()
+returns trigger language plpgsql security definer set search_path = ''
+as $$
+declare
+  changed uuid := coalesce(new.item_id, old.item_id);
+begin
+  update public.items
+     set likes = (select count(*) from public.ratings where item_id = changed and value = 1),
+         dislikes = (select count(*) from public.ratings where item_id = changed and value = -1)
+   where id = changed;
+  return null;
+end $$;
+
+drop trigger if exists ratings_count on public.ratings;
+create trigger ratings_count after insert or update or delete on public.ratings
+  for each row execute function public.count_ratings();
+
+-- "this download is broken": only the web server writes them
+create table if not exists public.reports (
+  id           bigint generated always as identity primary key,
+  item_id      uuid not null references public.items(id) on delete cascade,
+  user_id      uuid not null references auth.users(id) on delete cascade,
+  reason       text not null check (char_length(reason) between 3 and 600),
+  issue_number integer,
+  created_at   timestamptz not null default now()
+);
+
 -- A repository is "user/repo" on GitHub, or "host/path" on the other forges.
 alter table public.items drop constraint if exists items_github_repo_check;
 alter table public.items drop constraint if exists items_repo;
@@ -114,10 +165,10 @@ returns trigger language plpgsql set search_path = ''
 as $$
 begin
   if (new.type, new.name, new.author, new.description, new.github_repo, new.cia_url, new.dsx_url,
-      new.version, new.icon_url, new.screenshots)
+      new.version, new.icon_url, new.screenshots, new.category)
      is distinct from
      (old.type, old.name, old.author, old.description, old.github_repo, old.cia_url, old.dsx_url,
-      old.version, old.icon_url, old.screenshots) then
+      old.version, old.icon_url, old.screenshots, old.category) then
     new.updated_at := clock_timestamp();
   end if;
   return new;
@@ -139,8 +190,9 @@ create or replace function public.touch_item()
 returns trigger language plpgsql set search_path = ''
 as $$
 begin
-  -- a new download is not a change to the entry
-  if new.download_count is not distinct from old.download_count then
+  -- downloads and likes are not changes to the entry
+  if (new.download_count, new.likes, new.dislikes) is not distinct from
+     (old.download_count, old.likes, old.dislikes) then
     new.updated_at := now();
   end if;
   return new;
@@ -197,7 +249,7 @@ begin
     update public.items
        set type = s.type, name = s.name, author = s.author, description = s.description,
            github_repo = s.github_repo, cia_url = s.cia_url, dsx_url = s.dsx_url, version = s.version,
-           icon_url = s.icon_url, screenshots = s.screenshots
+           icon_url = s.icon_url, screenshots = s.screenshots, category = s.category
      where id = s.target_item and owner = s.user_id
     returning id into published;
     if published is null then
@@ -205,9 +257,9 @@ begin
     end if;
   elsif p_accept then
     insert into public.items (owner, type, name, author, description, github_repo, cia_url, dsx_url,
-                              version, icon_url, screenshots, status)
+                              version, icon_url, screenshots, category, status)
     values (s.user_id, s.type, s.name, s.author, s.description, s.github_repo, s.cia_url, s.dsx_url,
-            s.version, s.icon_url, s.screenshots, 'approved')
+            s.version, s.icon_url, s.screenshots, s.category, 'approved')
     returning id into published;
   end if;
   update public.submissions
@@ -226,6 +278,25 @@ alter table public.items enable row level security;
 alter table public.submissions enable row level security;
 alter table public.admins enable row level security;
 alter table public.download_events enable row level security; -- no policies: server only
+alter table public.ratings enable row level security;
+alter table public.reports enable row level security;
+
+drop policy if exists ratings_own on public.ratings;
+create policy ratings_own on public.ratings for all to authenticated
+  using (user_id = auth.uid())
+  with check (user_id = auth.uid() and
+              exists (select 1 from public.items where id = item_id and status = 'approved'));
+
+drop policy if exists reports_read on public.reports;
+create policy reports_read on public.reports for select to authenticated
+  using (public.is_admin());
+drop policy if exists reports_delete on public.reports;
+create policy reports_delete on public.reports for delete to authenticated
+  using (public.is_admin());
+
+grant select, insert, update, delete on public.ratings to authenticated;
+grant select, delete on public.reports to authenticated;
+grant select, insert, update on public.reports to service_role;
 
 drop policy if exists items_read on public.items;
 create policy items_read on public.items for select

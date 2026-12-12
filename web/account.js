@@ -1,0 +1,371 @@
+// Accounts, the proposal form and the admin page.
+import { $, CATEGORIES, api, day, el, itemPath, notice, run, state } from "./common.js";
+import { PICTURE_URL, cleanRepo, lookupRepo, parseRepo } from "./forges.js";
+
+// given by app.js: reload the catalog, and go to a page
+let hooks = { reload: async () => {}, go: () => {} };
+
+/* ---- accounts, proposals and review ---- */
+
+let editing = null; // admin: the entry being edited
+let target = null; // author: the entry a proposal wants to change
+let proposalEdit = null; // the pending or rejected proposal being corrected
+const form = $("#item-form");
+const STATUS = { pending: "Pendiente", approved: "Publicado", rejected: "Rechazado" };
+const REPOSITORY = "https://github.com/IkerPlays/Iker-s-Hub";
+const FIELDS = ["type", "name", "author", "description", "github_repo", "cia_url", "dsx_url", "version", "icon_url", "category"];
+
+// What the repository says about itself fills the form. Anything the person
+// wrote themselves is never replaced.
+const description = form.elements.description;
+const ASK_DESCRIPTION = "Este repositorio no tiene descripción: escribe una.";
+const AUTOMATIC = ["name", "author", "description", "version"];
+let filled = {}; // what was put there automatically
+let lookup = { repo: "", answer: null };
+
+const repoName = () => cleanRepo(form.elements.github_repo.value);
+
+// GitHub answers the browser; the others are asked through the server.
+async function askForge(repo) {
+  if (parseRepo(repo).kind === "github") return lookupRepo(repo);
+  const response = await fetch(`/api/repo?repo=${encodeURIComponent(repo)}`);
+  return response.ok ? response.json() : null;
+}
+
+// null = it could not say (wrong name, private, too many requests)
+function repoInfo(repo) {
+  if (repo !== lookup.repo || !lookup.answer) {
+    const answer = askForge(repo).catch(() => null);
+    lookup = { repo, answer };
+    answer.then((info) => {
+      if (!info && lookup.answer === answer) lookup.answer = null; // ask again next time
+    });
+  }
+  return lookup.answer;
+}
+
+function clearFilled() {
+  filled = {};
+  description.placeholder = "";
+  $("#repo-note").textContent = "";
+}
+
+function releaseNote(info) {
+  if (!info.files) return "";
+  if (!info.files.length) return "Este repositorio no tiene ningún release con .cia o .3dsx: no habrá descarga hasta que lo tenga.";
+  return `Release ${info.version}: ${info.files.join(", ")}`;
+}
+
+async function fillFromRepo() {
+  const repo = repoName();
+  // what came from the previous repository goes away
+  for (const name of AUTOMATIC) {
+    const field = form.elements[name];
+    if (filled[name] !== undefined && field.value === filled[name]) field.value = "";
+  }
+  clearFilled();
+  if (!repo) return null;
+  const info = await repoInfo(repo);
+  // the repository may have changed while it answered
+  if (!info || repo !== repoName()) return info;
+  for (const name of AUTOMATIC) {
+    const field = form.elements[name];
+    if (field.value.trim() || !info[name]) continue;
+    field.value = filled[name] = info[name].slice(0, field.maxLength);
+  }
+  if (!info.description && !description.value.trim()) description.placeholder = ASK_DESCRIPTION;
+  $("#repo-note").textContent = releaseNote(info);
+  return info;
+}
+form.elements.github_repo.addEventListener("change", fillFromRepo);
+
+const formTitle = () => (state.isAdmin ? "Publicar un juego o app" : "Proponer un juego o app");
+
+function resetForm() {
+  editing = null;
+  target = null;
+  proposalEdit = null;
+  form.reset();
+  $("#official-row").hidden = !state.isAdmin;
+  clearFilled();
+  $("#cancel-edit").hidden = true;
+  $("#form-title").textContent = formTitle();
+  $("#send").textContent = state.isAdmin ? "Publicar" : "Enviar propuesta";
+}
+$("#cancel-edit").addEventListener("click", resetForm);
+
+function fillForm(row) {
+  hooks.go("/proponer");
+  resetForm();
+  for (const name of FIELDS) form.elements[name].value = row[name] ?? "";
+  form.elements.screenshots.value = (row.screenshots || []).join("\n");
+  form.elements.official.checked = row.official;
+  $("#cancel-edit").hidden = false;
+}
+
+function edit(row) {
+  fillForm(row);
+  editing = row;
+  $("#form-title").textContent = `Editar: ${row.name}`;
+  $("#send").textContent = "Guardar";
+  form.scrollIntoView();
+}
+
+function proposeChange(row) {
+  fillForm(row);
+  target = row;
+  $("#form-title").textContent = `Cambios a: ${row.name}`;
+  $("#send").textContent = "Proponer cambios";
+  form.scrollIntoView();
+}
+
+function editProposal(row) {
+  fillForm(row);
+  proposalEdit = row;
+  $("#official-row").hidden = true;
+  $("#form-title").textContent = `Editar propuesta: ${row.name}`;
+  $("#send").textContent = row.status === "rejected" ? "Enviar de nuevo" : "Guardar cambios";
+  form.scrollIntoView();
+}
+
+const editButton = (row) =>
+  el("button", { textContent: row.status === "rejected" ? "Corregir y reenviar" : "Editar", onclick: () => editProposal(row) });
+
+function describe(row, ...extra) {
+  const source = row.github_repo || row.cia_url || row.dsx_url;
+  const line = [STATUS[row.status], row.type === "game" ? "Juego" : "App", row.author].join(" · ");
+  return el("li", {},
+    el("strong", { textContent: row.name }),
+    el("div", { className: "meta", textContent: line }),
+    el("div", { className: "meta", textContent: source }),
+    ...extra);
+}
+
+const issueLink = (row) =>
+  row.issue_number &&
+  el("a", { href: `${REPOSITORY}/issues/${row.issue_number}`, textContent: `Issue #${row.issue_number}`, rel: "noopener" });
+
+const pageOf = (id) => {
+  const item = state.catalog.find((entry) => entry.id === id);
+  return item ? itemPath(item) : "/";
+};
+
+function owned(row) {
+  return describe(row,
+    el("div", { className: "row" },
+      el("button", { textContent: "Proponer cambios", onclick: () => proposeChange(row) }),
+      row.status === "approved" && el("a", { href: pageOf(row.id), textContent: "Ver su página" })));
+}
+
+function proposal(row) {
+  const actions = el("div", { className: "row" });
+  const review = (label, accept) =>
+    actions.append(el("button", {
+      textContent: label,
+      onclick: async (event) => {
+        let reason = "";
+        if (!accept) {
+          // cancelling the question cancels the rejection
+          reason = prompt("Motivo del rechazo (lo verá quien lo propuso):", "");
+          if (reason === null) return;
+        }
+        event.target.disabled = true;
+        const result = await api("/api/review", { id: row.id, accept, reason, seen: row.updated_at });
+        if (!result) {
+          // it may have changed or been reviewed already: show how it is now
+          const why = $("#notice").textContent;
+          await refresh();
+          return notice(why);
+        }
+        await refresh();
+        notice(result.issueClosed ? "Hecho." : "Hecho, pero no se pudo cerrar el issue.");
+      },
+    }));
+  review("Aceptar", true);
+  review("Rechazar", false);
+  actions.append(editButton(row));
+  const links = [row.github_repo && parseRepo(row.github_repo).web, row.cia_url, row.dsx_url,
+    row.icon_url, ...(row.screenshots || [])].filter(Boolean);
+  return describe(row,
+    row.target_item && el("p", { textContent: "Es un cambio a algo ya publicado." }),
+    el("p", { textContent: row.description }),
+    ...links.map((href) => el("div", {}, el("a", { href, textContent: href, rel: "noopener noreferrer", target: "_blank" }))),
+    issueLink(row),
+    actions);
+}
+
+function published(row) {
+  const actions = el("div", { className: "row" });
+  const action = (label, handler) => actions.append(el("button", { textContent: label, onclick: handler }));
+  const update = async (changes) => {
+    if (await run(state.db.from("items").update(changes).eq("id", row.id))) await refresh();
+  };
+  // entries left pending by the previous version of the web
+  if (row.status !== "approved") action("Publicar", () => update({ status: "approved" }));
+  else action("Ocultar", () => update({ status: "rejected" }));
+  action(row.official ? "Quitar de Iker's" : "Poner en Iker's", () => update({ official: !row.official }));
+  action("Editar", () => edit(row));
+  if (row.status === "approved") action("Destacar", () => update({ featured_at: new Date().toISOString() }));
+  action("Borrar", async () => {
+    if (!confirm(`¿Borrar ${row.name}?`)) return;
+    if (await run(state.db.from("items").delete().eq("id", row.id))) await refresh();
+  });
+  return describe(row, actions);
+}
+
+function showPending(count) {
+  $("#admin-tab").textContent = count ? `Admin (${count})` : "Admin";
+  const banner = $("#pending-banner");
+  banner.textContent = count === 1 ? "Hay 1 propuesta por revisar" : `Hay ${count} propuestas por revisar`;
+  banner.hidden = !count;
+}
+$("#pending-banner").addEventListener("click", () => hooks.go("/admin"));
+
+async function refresh() {
+  await hooks.reload();
+  if (!state.db || !state.user) return;
+  const rows = await run(state.db.from("submissions").select("*").order("created_at", { ascending: false }).limit(500));
+  if (!rows) return;
+  $("#mine").replaceChildren(...rows.filter((r) => r.user_id === state.user.id).map((r) => describe(r,
+    r.target_item && el("div", { className: "meta", textContent: "Cambio a algo publicado" }),
+    r.reject_reason && el("div", { className: "reason", textContent: `Motivo: ${r.reject_reason}` }),
+    issueLink(r),
+    r.status !== "approved" && el("div", { className: "row" }, editButton(r)))));
+  const mine = state.isAdmin ? [] : await run(state.db.from("items").select("*").eq("owner", state.user.id).limit(100));
+  $("#owned-title").hidden = !mine?.length;
+  $("#owned").replaceChildren(...(mine || []).map(owned));
+  if (!state.isAdmin) return;
+  const pending = rows.filter((r) => r.status === "pending");
+  showPending(pending.length);
+  $("#pending").replaceChildren(...(pending.length ? pending.map(proposal) : [el("li", { textContent: "Nada pendiente." })]));
+  const items = await run(state.db.from("items").select("*").order("created_at", { ascending: false }).limit(500));
+  if (items) $("#all").replaceChildren(...items.map(published));
+  await showReports(items || []);
+}
+
+async function showReports(items) {
+  // the table is not there until schema.sql has been run again
+  const { data } = await state.db.from("reports").select("*").order("created_at", { ascending: false }).limit(100);
+  const names = new Map(items.map((item) => [item.id, item.name]));
+  $("#reports-title").hidden = !data?.length;
+  $("#reports").replaceChildren(...(data || []).map((r) => el("li", {},
+    el("strong", { textContent: names.get(r.item_id) || "Publicación borrada" }),
+    el("p", { textContent: r.reason }),
+    el("div", { className: "meta", textContent: day(r.created_at) }),
+    r.issue_number && el("a", { href: `${REPOSITORY}/issues/${r.issue_number}`, textContent: `Issue #${r.issue_number}`, rel: "noopener" }),
+    el("div", { className: "row" }, el("button", { textContent: "Resuelto", onclick: async () => {
+      if (await run(state.db.from("reports").delete().eq("id", r.id))) await refresh();
+    } })))));
+}
+
+// the notice for admins also appears while the page stays open
+setInterval(async () => {
+  if (!state.isAdmin || document.hidden) return;
+  const { count } = await state.db.from("submissions").select("id", { count: "exact", head: true }).eq("status", "pending");
+  if (typeof count === "number") showPending(count);
+}, 60000);
+
+async function setUser(next) {
+  state.user = next;
+  state.isAdmin = state.user ? Boolean((await run(state.db.from("admins").select("user_id")))?.length) : false;
+  $("#auth-form").hidden = Boolean(state.user);
+  $("#signed").hidden = !state.user;
+  $("#who").textContent = state.user ? `${state.user.email}${state.isAdmin ? " (admin)" : ""}` : "";
+  $("#account-tab").textContent = state.user ? "Cuenta" : "Entrar";
+  $("#admin-tab").hidden = !state.isAdmin;
+  $("#submit-tab").textContent = state.isAdmin ? "Publicar" : "Proponer";
+  $("#official-row").hidden = !state.isAdmin;
+  $("#public-note").hidden = state.isAdmin;
+  form.hidden = !state.user;
+  $("#mine-title").hidden = !state.user || state.isAdmin;
+  $("#mine").hidden = state.isAdmin;
+  $("#login-first").hidden = Boolean(state.user);
+  resetForm();
+  if (!state.isAdmin) showPending(0);
+  if (!state.user) {
+    $("#mine").replaceChildren();
+    $("#owned").replaceChildren();
+    $("#owned-title").hidden = true;
+    $("#pending").replaceChildren();
+    $("#all").replaceChildren();
+  }
+  await refresh();
+}
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  // sent before the repository answered: wait for it
+  if (!description.value.trim() && repoName()) {
+    const info = await fillFromRepo();
+    if (info && !description.value.trim()) {
+      description.focus();
+      return notice(ASK_DESCRIPTION);
+    }
+  }
+  const data = new FormData(form);
+  const row = Object.fromEntries(FIELDS.map((name) => [name, String(data.get(name) || "").trim()]));
+  if (row.github_repo && !cleanRepo(row.github_repo))
+    return notice("Pon un repositorio de GitHub (usuario/repo) o un enlace de GitLab, Codeberg o Gitea.");
+  row.github_repo = cleanRepo(row.github_repo);
+  if (!row.github_repo && !row.cia_url && !row.dsx_url) return notice("Pon un repositorio o un enlace de descarga.");
+  row.screenshots = String(data.get("screenshots") || "").split(/\s+/).filter(Boolean);
+  const images = [row.icon_url, ...row.screenshots].filter(Boolean);
+  if (row.screenshots.length > 4) return notice("Como mucho 4 capturas.");
+  if (images.some((url) => !PICTURE_URL.test(url)))
+    return notice("El icono y las capturas tienen que estar en GitHub, GitLab, Codeberg o Gitea.");
+  const button = $("#send");
+  button.disabled = true;
+  let message = null;
+  if (proposalEdit) {
+    if (await api("/api/submit", { ...row, id: proposalEdit.id })) message = "Propuesta actualizada.";
+  } else if (state.isAdmin) {
+    for (const name of ["github_repo", "cia_url", "dsx_url", "icon_url"]) row[name] ||= null;
+    // left out when empty and new, so publishing works on a database not yet upgraded
+    if (!row.icon_url && editing?.icon_url === undefined) delete row.icon_url;
+    if (!row.screenshots.length && editing?.screenshots === undefined) delete row.screenshots;
+    if (!row.category && editing?.category === undefined) delete row.category;
+    row.official = data.get("official") === "on";
+    if (!editing) row.status = "approved";
+    const query = editing ? state.db.from("items").update(row).eq("id", editing.id) : state.db.from("items").insert(row);
+    if (await run(query)) message = "Guardado.";
+  } else if (await api("/api/submit", { ...row, target_item: target?.id || "" })) {
+    message = "Enviado. Se publicará cuando un admin lo acepte.";
+  }
+  button.disabled = false;
+  if (!message) return;
+  resetForm();
+  await refresh();
+  notice(message);
+});
+
+$("#auth-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!state.db) return notice("Falta configurar Supabase en Netlify.");
+  const data = new FormData(event.target);
+  const credentials = { email: data.get("email"), password: data.get("password") };
+  const creating = event.submitter?.value === "up";
+  const { data: result, error } = creating
+    ? await state.db.auth.signUp({ ...credentials, options: { emailRedirectTo: location.origin } })
+    : await state.db.auth.signInWithPassword(credentials);
+  if (error) return notice(error.message);
+  event.target.reset();
+  if (creating && !result.session) notice("Revisa tu email para confirmar la cuenta.");
+});
+
+$("#sign-out").addEventListener("click", () => state.db.auth.signOut());
+
+form.elements.category.append(...Object.entries(CATEGORIES).map(([value, textContent]) =>
+  el("option", { value, textContent })));
+
+export async function startAccounts(given) {
+  hooks = given;
+  const settings = await (await fetch("/api/config.json")).json();
+  if (!settings.url || !settings.anonKey) return;
+  const { createClient } = await import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm");
+  state.db = createClient(settings.url, settings.anonKey);
+  state.db.auth.onAuthStateChange((_event, session) => {
+    const next = session?.user ?? null;
+    // Supabase calls must not run inside this callback
+    if (next?.id !== state.user?.id) setTimeout(() => setUser(next).then(() => hooks.signedIn()), 0);
+  });
+}

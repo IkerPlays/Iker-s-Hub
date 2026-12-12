@@ -1,0 +1,127 @@
+// Everything a repository says about a project, in one shape for every forge.
+import { normalizeRelease, parseRepo, projectApi } from "../../web/forges.js";
+import { chooseMedia, fileBase, funding, rawBase, readmePath } from "../../web/media.js";
+
+const TEXT_LIMIT = 200_000;
+
+// The GitHub token only ever goes to GitHub's API.
+export function headersFor(repo, token) {
+  const headers = { "User-Agent": "IkersHub", Accept: "application/json" };
+  if (token && parseRepo(repo).kind === "github") headers.Authorization = `Bearer ${token}`;
+  return headers;
+}
+
+async function getJson(url, repo, { fetch, token }) {
+  const response = await fetch(url, { headers: headersFor(repo, token), signal: AbortSignal.timeout(6000) });
+  if (response.status === 404 || response.status === 409) return null; // 409: empty repository
+  if (!response.ok) throw new Error(`${parseRepo(repo).name} ${response.status}`);
+  return response.json();
+}
+
+// raw files are public: asked without the token
+async function getText(url, { fetch }) {
+  try {
+    const response = await fetch(url, { headers: { "User-Agent": "IkersHub" }, signal: AbortSignal.timeout(6000) });
+    return response.ok ? (await response.text()).slice(0, TEXT_LIMIT) : "";
+  } catch {
+    return "";
+  }
+}
+
+// Every file's path, and the branch the raw links have to use.
+export async function fileList(repo, options, branch = "") {
+  const { kind } = parseRepo(repo);
+  const api = projectApi(repo);
+  if (kind === "gitlab") {
+    const list = await getJson(`${api}/repository/tree?recursive=true&per_page=100`, repo, options);
+    return { paths: (list || []).filter((e) => e.type === "blob").map((e) => e.path), branch: branch || "HEAD" };
+  }
+  let ref = branch || "HEAD";
+  if (kind === "gitea" && !branch) ref = (await getJson(api, repo, options))?.default_branch || "main";
+  const flag = kind === "gitea" ? "recursive=true&per_page=1000" : "recursive=1";
+  const tree = await getJson(`${api}/git/trees/${encodeURIComponent(ref)}?${flag}`, repo, options);
+  return { paths: (tree?.tree || []).filter((e) => e.type === "blob").map((e) => e.path), branch: ref };
+}
+
+// The pictures of a repository, for entries that have none of their own.
+export async function repoMedia(repo, options) {
+  const { kind, host, path } = parseRepo(repo);
+  const { paths, branch } = await fileList(repo, options);
+  const base = rawBase(kind, host, path, branch);
+  const readme = readmePath(paths);
+  return chooseMedia(paths, base, readme ? await getText(base + readme, options) : "");
+}
+
+const person = (name, avatar, url) => ({ name: name || "", avatar: avatar || "", url: url || "" });
+
+function about(repo, data) {
+  const { kind, host, path, web } = parseRepo(repo);
+  if (kind === "gitlab") {
+    return {
+      description: data.description || "", website: "", topics: data.topics || [],
+      stars: data.star_count || 0, forks: data.forks_count || 0, license: data.license?.name || "",
+      branch: data.default_branch || "HEAD", url: web, issues: `${web}/-/issues`,
+      owner: person(data.namespace?.name, data.namespace?.avatar_url || data.avatar_url,
+        data.namespace?.web_url || `https://${host}/${path.split("/")[0]}`),
+    };
+  }
+  return {
+    description: data.description || "", website: data.homepage || data.website || "", topics: data.topics || [],
+    stars: data.stargazers_count ?? data.stars_count ?? 0, forks: data.forks_count || 0,
+    license: data.license?.spdx_id && data.license.spdx_id !== "NOASSERTION" ? data.license.spdx_id
+      : data.license?.name || data.licenses?.[0] || "",
+    branch: data.default_branch || "HEAD", url: web, issues: `${web}/issues`,
+    owner: person(data.owner?.login, data.owner?.avatar_url,
+      data.owner?.html_url || `https://${host}/${data.owner?.login || ""}`),
+  };
+}
+
+function release(repo, raw) {
+  const r = normalizeRelease(repo, raw);
+  return {
+    tag: r.tag_name || "",
+    name: r.name || raw.name || r.tag_name || "",
+    date: r.published_at || r.created_at || "",
+    prerelease: r.prerelease === true,
+    notes: String(r.body || "").slice(0, 8000),
+    assets: (r.assets || [])
+      .filter((a) => String(a.browser_download_url).startsWith("https://"))
+      .map((a) => ({ name: a.name, url: a.browser_download_url, size: a.size || 0, downloads: a.download_count || 0 })),
+  };
+}
+
+export async function projectDetails(repo, options) {
+  const { kind, host, path } = parseRepo(repo);
+  const api = projectApi(repo);
+  const data = await getJson(kind === "gitlab" ? `${api}?license=true` : api, repo, options);
+  if (!data) return null;
+  const info = about(repo, data);
+  // any of these can fail on its own without losing the rest
+  const soft = (promise, fallback) => promise.catch(() => fallback);
+  const [releases, files, languages, people] = await Promise.all([
+    soft(getJson(`${api}/releases?${kind === "gitea" ? "limit" : "per_page"}=30`, repo, options), null),
+    soft(fileList(repo, options, info.branch), { paths: [], branch: info.branch }),
+    soft(getJson(`${api}/languages`, repo, options), null),
+    kind === "github" ? soft(getJson(`${api}/contributors?per_page=12`, repo, options), null) : null,
+  ]);
+  const base = rawBase(kind, host, path, files.branch);
+  const readme = readmePath(files.paths);
+  const fundingPath = files.paths.find((p) => p.toLowerCase() === ".github/funding.yml");
+  const [markdown, fundingText] = await Promise.all([
+    readme ? getText(base + readme, options) : "",
+    fundingPath ? getText(base + fundingPath, options) : "",
+  ]);
+  return {
+    ...info,
+    releases: (releases || []).filter((r) => !r.draft && !r.upcoming_release).map((r) => release(repo, r)),
+    readme: markdown,
+    rawBase: base,
+    fileBase: fileBase(kind, host, path, files.branch),
+    media: chooseMedia(files.paths, base, markdown),
+    funding: funding(fundingText),
+    languages: languages || {},
+    contributors: (Array.isArray(people) ? people : [])
+      .filter((c) => c.type !== "Bot")
+      .map((c) => person(c.login, c.avatar_url, c.html_url)),
+  };
+}

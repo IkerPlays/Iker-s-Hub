@@ -18,3 +18,50 @@
     "https://codeberg\\.org/.*",
     "https://gitea\\.com/.*",
   ]
+
+# every page of the site has its own address; the script draws it
+[[redirects]]
+  from = "/juegos"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/apps"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/favoritos"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/proponer"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/admin"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/cuenta"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/juego/*"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/app/*"
+  to = "/index.html"
+  status = 200
+
+[[redirects]]
+  from = "/autor/*"
+  to = "/index.html"
+  status = 200
+

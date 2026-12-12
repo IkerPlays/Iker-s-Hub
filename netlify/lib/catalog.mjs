@@ -1,9 +1,14 @@
 // Turns database rows into the catalog the 3DS reads, taking version and
 // downloads from each project's latest release (GitHub, GitLab, Codeberg, Gitea).
 import { PICTURE_URL, normalizeRelease, parseRepo, releaseApi } from "../../web/forges.js";
+import { headersFor, repoMedia } from "./project.mjs";
 
-const CACHE_MS = 10 * 60 * 1000;
+// with a token GitHub allows enough questions to notice a release in a minute or two
+const CACHE_MS = 90 * 1000;
+const CACHE_ANONYMOUS_MS = 10 * 60 * 1000;
+const MEDIA_MS = 30 * 60 * 1000;
 const releases = new Map(); // repo -> { at, value }
+const media = new Map();
 
 // Netlify resizes the picture, so the console never downloads a big one.
 export function thumbnail(origin, url, width, height, fit) {
@@ -39,13 +44,11 @@ const https = (url) =>
 
 export async function latestRelease(repo, { fetch, token, now = Date.now() }) {
   const cached = releases.get(repo);
-  if (cached && now - cached.at < CACHE_MS) return cached.value;
+  const keep = token || parseRepo(repo).kind !== "github" ? CACHE_MS : CACHE_ANONYMOUS_MS;
+  if (cached && now - cached.at < keep) return cached.value;
   try {
-    const headers = { "User-Agent": "IkersHub", Accept: "application/json" };
-    // the token is GitHub's: it never goes anywhere else
-    if (token && parseRepo(repo).kind === "github") headers.Authorization = `Bearer ${token}`;
     const response = await fetch(releaseApi(repo), {
-      headers,
+      headers: headersFor(repo, token),
       signal: AbortSignal.timeout(5000),
     });
     let value = null; // 404: the repository has no release yet
@@ -58,7 +61,39 @@ export async function latestRelease(repo, { fetch, token, now = Date.now() }) {
   }
 }
 
-export function toItem(row, release, origin = "") {
+export async function cachedMedia(repo, options, now = Date.now()) {
+  const cached = media.get(repo);
+  if (cached && now - cached.at < MEDIA_MS) return cached.value;
+  try {
+    const value = await repoMedia(repo, options);
+    media.set(repo, { at: now, value });
+    return value;
+  } catch {
+    return cached ? cached.value : null;
+  }
+}
+
+export const slugify = (name) =>
+  String(name || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60) || "sin-nombre";
+
+// One address per entry. Of two with the same name, the older one keeps it.
+export function giveSlugs(rows, items) {
+  const order = rows.map((row, i) => i)
+    .sort((a, b) => String(rows[a].created_at || "").localeCompare(String(rows[b].created_at || "")) ||
+      String(rows[a].id).localeCompare(String(rows[b].id)));
+  const taken = new Set();
+  for (const i of order) {
+    let slug = slugify(rows[i].name);
+    if (taken.has(slug)) slug = `${slug}-${String(rows[i].id).slice(0, 4)}`;
+    while (taken.has(slug)) slug += "-2";
+    taken.add(slug);
+    items[i].slug = slug;
+  }
+  return items;
+}
+
+export function toItem(row, release, origin = "", found = null) {
   const downloads = [];
   for (const [format, fallback] of [["cia", row.cia_url], ["3dsx", row.dsx_url]]) {
     const asset = release?.assets?.find((a) => a.name?.toLowerCase().endsWith(`.${format}`));
@@ -72,8 +107,11 @@ export function toItem(row, release, origin = "") {
   // cannot be reached would show false "new update" pop-ups.
   const version = row.github_repo ? release?.tag_name || "" : row.version || "";
   // what was set on the web wins; otherwise pictures attached to the release
-  const icon = row.icon_url || assetUrls(release, "icon")[0];
-  const shots = row.screenshots?.length ? row.screenshots : assetUrls(release, "screenshot");
+  // then whatever the repository has in its README and folders
+  const usable = (url) => PICTURE_URL.test(url) && /\.(png|jpe?g)$/i.test(url.split("?")[0]);
+  const icon = row.icon_url || assetUrls(release, "icon")[0] || (usable(found?.icon || "") ? found.icon : "");
+  let shots = row.screenshots?.length ? row.screenshots : assetUrls(release, "screenshot");
+  if (!shots.length) shots = (found?.screenshots || []).filter(usable);
   return {
     id: row.id,
     type: row.type,
@@ -92,6 +130,10 @@ export function toItem(row, release, origin = "") {
     notes: plainNotes(release?.body),
     count: row.download_count || 0,
     updated: release?.published_at || row.created_at || "",
+    category: row.category || "",
+    likes: row.likes || 0,
+    dislikes: row.dislikes || 0,
+    featuredAt: row.featured_at || "",
   };
 }
 
@@ -101,10 +143,22 @@ export async function buildCatalog(rows, options) {
   const worker = async () => {
     while (next < rows.length) {
       const i = next++;
-      const repo = rows[i].github_repo;
-      items[i] = toItem(rows[i], repo ? await latestRelease(repo, options) : null, options.origin);
+      const row = rows[i];
+      const repo = row.github_repo;
+      const release = repo ? await latestRelease(repo, options) : null;
+      const needed = repo && options.media !== false &&
+        !((row.icon_url || assetUrls(release, "icon").length) &&
+          (row.screenshots?.length || assetUrls(release, "screenshot").length));
+      items[i] = toItem(row, release, options.origin, needed ? await cachedMedia(repo, options) : null);
     }
   };
   await Promise.all(Array.from({ length: 8 }, worker));
+  giveSlugs(rows, items);
+  // one entry of the week: the last one an admin picked
+  const picked = items.reduce((best, item) => (item.featuredAt > (best?.featuredAt || "") ? item : best), null);
+  for (const item of items) {
+    item.featured = item === picked;
+    delete item.featuredAt;
+  }
   return items.filter((item) => item.downloads.length);
 }

@@ -74,7 +74,16 @@ estar como enlaces del release (*Release assets*).
 
 - Iconos y capturas: rellena los campos al proponer, o sube al release de GitHub archivos
   llamados `icon*.png` y `screenshot*.png`. Solo valen imágenes alojadas en esas cuatro webs.
+- Si no hay nada de eso, se buscan en el repositorio: `icon.png` o `logo.png`, carpetas
+  `screenshots/`, `capturas/`… y las imágenes del README.
 - Novedades: salen del texto del último release.
+
+## La web
+
+Cada cosa tiene su dirección: `/juego/nombre`, `/app/nombre`, `/juegos`, `/apps`, `/autor/nombre`.
+La página de cada juego enseña todos los releases, el README y los datos del repositorio
+(estrellas, licencia, lenguajes, colaboradores). El botón de apoyar sale de `.github/FUNDING.yml`.
+Las valoraciones y los avisos de problemas necesitan cuenta; cada aviso abre un issue.
 
 ## Partidas guardadas
 

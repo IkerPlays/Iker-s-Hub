@@ -1,6 +1,9 @@
 // Checks a proposal and writes the text of its GitHub issue.
 import { PICTURE_URL, cleanRepo } from "../../web/forges.js";
 
+export const CATEGORIES = ["action", "adventure", "platform", "puzzle", "racing", "rpg", "strategy", "sports",
+  "emulator", "utility", "media", "other"];
+
 const LIMITS = { name: 60, author: 40, description: 600, github_repo: 140, cia_url: 700, dsx_url: 700, version: 40 };
 
 export function cleanSubmission(input) {
@@ -31,6 +34,10 @@ export function cleanSubmission(input) {
   row.icon_url = icon || null;
   row.screenshots = shots;
 
+  const category = text("category");
+  if (category && !CATEGORIES.includes(category)) return { error: "Categoría no válida." };
+  row.category = category;
+
   const target = text("target_item");
   if (target && !/^[0-9a-f-]{36}$/i.test(target)) return { error: "Publicación no válida." };
   row.target_item = target || null;
@@ -50,6 +57,7 @@ export function issueFor(submission) {
     ["CIA", submission.cia_url],
     ["3DSX", submission.dsx_url],
     ["Versión", submission.version],
+    ["Categoría", submission.category],
     ["Icono", submission.icon_url],
     ["Capturas", submission.screenshots?.join(" ")],
     ["Descripción", submission.description],

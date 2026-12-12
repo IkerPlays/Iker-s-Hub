@@ -41,7 +41,8 @@ test("each forge is asked its own way, and only GitHub sees the token", async ()
   };
   const row = (id, github_repo) => ({ id, type: "game", name: id, author: "a", github_repo, version: "" });
   const [one, two] = await buildCatalog(
-    [row("1", "gitlab.com/g/s/juego"), row("2", "codeberg.org/a/b")], { fetch, token: "secreto", origin: "https://hub.test" });
+    [row("1", "gitlab.com/g/s/juego"), row("2", "codeberg.org/a/b")],
+    { fetch, token: "secreto", origin: "https://hub.test", media: false });
 
   assert.deepEqual(seen.map(([url]) => url).sort(), [
     "https://codeberg.org/api/v1/repos/a/b/releases/latest",
