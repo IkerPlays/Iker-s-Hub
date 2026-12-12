@@ -27,3 +27,4 @@ dialog img { width: 260px; height: 260px; image-rendering: pixelated; }
 #pending-banner { width: 100%; margin-bottom: 12px; background: #b96d14; border-color: #b96d14; }
 .list a { color: var(--accent); }
 button:disabled { opacity: .5; cursor: default; }
+#repo-note:empty { display: none; }

@@ -117,53 +117,92 @@ async function api(path, body) {
   return result;
 }
 
-// The repository's own description fills the field, unless the person wrote one.
+// What GitHub knows about the repository fills the form. Anything the person
+// wrote themselves is never replaced.
 const description = form.elements.description;
 const ASK_DESCRIPTION = "Este repositorio no tiene descripción: escribe una.";
-let filled = ""; // what was put there automatically
+const AUTOMATIC = ["name", "author", "description", "version"];
+let filled = {}; // what was put there automatically
 let lookup = { repo: "", answer: null };
 
 const repoName = () =>
   form.elements.github_repo.value.trim().replace(/^https:\/\/github\.com\//i, "").replace(/(\.git)?\/*$/, "");
 
+async function askGitHub(repo) {
+  const found = await fetch(`https://api.github.com/repos/${repo}`);
+  if (!found.ok) return null;
+  const data = await found.json();
+  const info = {
+    name: data.name.replace(/[-_]+/g, " ").trim(),
+    author: data.owner.login,
+    description: String(data.description || "").trim(),
+    version: "",
+    files: null, // null = not known
+  };
+  const release = await fetch(`https://api.github.com/repos/${repo}/releases/latest`).catch(() => null);
+  if (release?.ok) {
+    const latest = await release.json();
+    info.version = latest.tag_name;
+    info.files = latest.assets.map((asset) => asset.name).filter((name) => /\.(cia|3dsx)$/i.test(name));
+  } else if (release?.status === 404) {
+    info.files = [];
+  }
+  return info;
+}
+
 // null = GitHub could not say (wrong name, private, too many requests)
-function repoDescription(repo) {
+function repoInfo(repo) {
   if (repo !== lookup.repo || !lookup.answer) {
-    const answer = fetch(`https://api.github.com/repos/${repo}`)
-      .then(async (response) => (response.ok ? String((await response.json()).description || "").trim() : null))
-      .catch(() => null);
+    const answer = askGitHub(repo).catch(() => null);
     lookup = { repo, answer };
-    answer.then((text) => {
-      if (text === null && lookup.answer === answer) lookup.answer = null; // ask again next time
+    answer.then((info) => {
+      if (!info && lookup.answer === answer) lookup.answer = null; // ask again next time
     });
   }
   return lookup.answer;
 }
 
-async function fillDescription() {
-  const repo = repoName();
-  const own = description.value.trim() && description.value !== filled;
+function clearFilled() {
+  filled = {};
   description.placeholder = "";
-  if (own) return null;
-  if (description.value === filled) description.value = "";
-  filled = "";
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return null;
-  const text = await repoDescription(repo);
-  // the repository or the text may have changed while GitHub answered
-  if (repo !== repoName() || description.value) return text;
-  if (text) description.value = filled = text.slice(0, description.maxLength);
-  else if (text === "") description.placeholder = ASK_DESCRIPTION;
-  return text;
+  $("#repo-note").textContent = "";
 }
-form.elements.github_repo.addEventListener("change", fillDescription);
+
+function releaseNote(info) {
+  if (!info.files) return "";
+  if (!info.files.length) return "Este repositorio no tiene ningún release con .cia o .3dsx: no habrá descarga hasta que lo tenga.";
+  return `Release ${info.version}: ${info.files.join(", ")}`;
+}
+
+async function fillFromRepo() {
+  const repo = repoName();
+  // what came from the previous repository goes away
+  for (const name of AUTOMATIC) {
+    const field = form.elements[name];
+    if (filled[name] !== undefined && field.value === filled[name]) field.value = "";
+  }
+  clearFilled();
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return null;
+  const info = await repoInfo(repo);
+  // the repository may have changed while GitHub answered
+  if (!info || repo !== repoName()) return info;
+  for (const name of AUTOMATIC) {
+    const field = form.elements[name];
+    if (field.value.trim() || !info[name]) continue;
+    field.value = filled[name] = info[name].slice(0, field.maxLength);
+  }
+  if (!info.description && !description.value.trim()) description.placeholder = ASK_DESCRIPTION;
+  $("#repo-note").textContent = releaseNote(info);
+  return info;
+}
+form.elements.github_repo.addEventListener("change", fillFromRepo);
 
 const formTitle = () => (isAdmin ? "Publicar un juego o app" : "Proponer un juego o app");
 
 function resetForm() {
   editing = null;
   form.reset();
-  filled = "";
-  description.placeholder = "";
+  clearFilled();
   $("#cancel-edit").hidden = true;
   $("#form-title").textContent = formTitle();
   $("#send").textContent = isAdmin ? "Publicar" : "Enviar propuesta";
@@ -173,8 +212,7 @@ $("#cancel-edit").addEventListener("click", resetForm);
 function edit(row) {
   show("submit");
   editing = row.id;
-  filled = "";
-  description.placeholder = "";
+  clearFilled();
   for (const name of FIELDS) form.elements[name].value = row[name] ?? "";
   form.elements.official.checked = row.official;
   $("#cancel-edit").hidden = false;
@@ -296,8 +334,8 @@ form.addEventListener("submit", async (event) => {
   event.preventDefault();
   // sent before GitHub answered: wait for it
   if (!description.value.trim() && repoName()) {
-    const found = await fillDescription();
-    if (found === "" && !description.value.trim()) {
+    const info = await fillFromRepo();
+    if (info && !description.value.trim()) {
       description.focus();
       return notice(ASK_DESCRIPTION);
     }

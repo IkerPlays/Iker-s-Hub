@@ -47,13 +47,14 @@
             <option value="app">App</option>
           </select>
         </label>
-        <label>Nombre <input name="name" required maxlength="60"></label>
-        <label>Autor <input name="author" required maxlength="40"></label>
-        <label>Descripción <textarea name="description" maxlength="600" rows="4"></textarea></label>
         <label>Repositorio de GitHub (usuario/repo)
           <input name="github_repo" maxlength="140" placeholder="IkerPlays/MiJuego">
         </label>
-        <p class="hint">Con repositorio, la descripción, la versión y los archivos .cia/.3dsx salen de su último release, y las 3DS avisan de cada actualización.</p>
+        <p class="hint">Con repositorio se rellenan solos el nombre, el autor, la descripción y la versión. Los .cia/.3dsx salen de su último release, y las 3DS avisan de cada actualización.</p>
+        <p class="hint" id="repo-note" role="status"></p>
+        <label>Nombre <input name="name" required maxlength="60"></label>
+        <label>Autor <input name="author" required maxlength="40"></label>
+        <label>Descripción <textarea name="description" maxlength="600" rows="4"></textarea></label>
         <label>Enlace al .cia (si no hay repositorio) <input name="cia_url" type="url" maxlength="700"></label>
         <label>Enlace al .3dsx (opcional) <input name="dsx_url" type="url" maxlength="700"></label>
         <label>Versión (si no hay repositorio) <input name="version" maxlength="40" placeholder="1.0"></label>
