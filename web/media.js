@@ -78,7 +78,13 @@ export function chooseMedia(paths, base, markdown = "") {
   const inReadme = readmeImages(markdown, base).filter((found) => !/(^|\/)(icon|logo)[^/]*$/i.test(found));
   const banner = files.filter((path) => /^banner[^/]*$/i.test(path.split("/").pop())).map(url);
 
+  // the 3D banner of the HOME Menu, if the project keeps one
+  const models = paths
+    .filter((path) => !SKIP.test(path) && (/\.cgfx$/i.test(path) || /(^|\/)banner[^/]*\.(bnr|bin)$/i.test(path)))
+    .sort((a, b) => Number(!/banner/i.test(a)) - Number(!/banner/i.test(b)) || depth(a) - depth(b));
+
   return {
+    banner3d: models.length ? url(models[0]) : "",
     icon: icons.length ? url(icons[0]) : "",
     screenshots: [...new Set([...inFolders, ...inReadme, ...banner])].slice(0, 12),
   };

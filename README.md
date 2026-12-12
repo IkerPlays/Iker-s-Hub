@@ -78,6 +78,8 @@ estar como enlaces del release (*Release assets*) o adjuntos en su descripción.
 - Si no hay nada de eso, se buscan en el repositorio: `icon.png` o `logo.png`, carpetas
   `screenshots/`, `capturas/`… y las imágenes del README.
 - Novedades: salen del texto del último release.
+- Banner 3D: si el repositorio tiene un `.cgfx`, o un `banner.bnr`/`banner.bin`, la página
+  del juego enseña el modelo y se puede girar. (Los banners de una sola imagen no cuentan.)
 
 ## La web
 

@@ -124,26 +124,54 @@ function rating(item) {
 
 const stat = (label, value) => value ? el("div", {}, el("dt", { textContent: label }), el("dd", { textContent: value })) : null;
 
-function gallery(images) {
-  if (!images.length) return null;
+// Pictures, and before them the 3D banner when there is one.
+function gallery(images, model = null) {
+  const slides = [
+    ...(model ? [{
+      label: t("Banner 3D"),
+      show: () => {
+        queueMicrotask(model.start);
+        return [model.canvas, el("span", { className: "drag-hint" }, svg("cube"), t("Arrastra para girarlo"))];
+      },
+      thumb: () => [el("img", { src: model.still, alt: "", className: "thumb" }), el("b", { textContent: "3D" })],
+    }] : []),
+    ...images.map((src, i) => ({
+      label: t("Captura {0}", i + 1),
+      show: () => [picture(src, "shot", t("Captura {0}", i + 1))],
+      thumb: () => [picture(src, "thumb")],
+    })),
+  ];
+  if (!slides.length) return null;
   let at = 0;
   const main = el("div", { className: "stage" });
   const thumbs = el("div", { className: "thumbs" });
   const go = (next) => {
-    at = (next + images.length) % images.length;
-    main.replaceChildren(picture(images[at], "shot", t("Captura {0}", at + 1)),
-      ...(images.length > 1 ? [
+    at = (next + slides.length) % slides.length;
+    main.replaceChildren(...slides[at].show(),
+      ...(slides.length > 1 ? [
         el("button", { className: "arrow left", ariaLabel: t("Anterior"), onclick: () => go(at - 1) }, svg("left")),
         el("button", { className: "arrow right", ariaLabel: t("Siguiente"), onclick: () => go(at + 1) }, svg("right")),
       ] : []));
     [...thumbs.children].forEach((node, i) => node.classList.toggle("active", i === at));
   };
-  if (images.length > 1) {
-    thumbs.append(...images.map((src, i) =>
-      el("button", { ariaLabel: t("Captura {0}", i + 1), onclick: () => go(i) }, picture(src, "thumb"))));
+  if (slides.length > 1) {
+    thumbs.append(...slides.map((slide, i) =>
+      el("button", { ariaLabel: slide.label, onclick: () => go(i) }, slide.thumb())));
   }
   go(0);
   return el("div", { className: "gallery" }, main, thumbs);
+}
+
+// null when there is none, or it cannot be read or drawn here
+async function banner(url) {
+  if (!url) return null;
+  try {
+    const { bannerViewer } = await import("./viewer.js");
+    return await bannerViewer(url);
+  } catch (error) {
+    console.warn("3D banner:", error.message);
+    return null;
+  }
 }
 
 /* ---- README and release notes ---- */
@@ -373,6 +401,7 @@ export function itemPage(item) {
     // more pictures than the catalog carries may be in the repository
     const more = [...new Set([...images, ...details.media.screenshots])].slice(0, 12);
     if (more.length > images.length) stage.replaceChildren(gallery(more));
+    banner(details.media.banner3d).then((model) => model && stage.replaceChildren(gallery(more, model)));
   });
 
   return [
