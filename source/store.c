@@ -423,6 +423,13 @@ static void item_info(const Item *item)
             snprintf(line + used, sizeof(line) - used, "  -  %s", tr(category_name(i)));
         }
     ui_text_fit(76, 64, 300, 0.45f, COL_DIM, line);
+    /* what people on the web think of it */
+    uint32_t votes = item->likes + item->dislikes;
+    if (votes) {
+        snprintf(line, sizeof(line), "%u%% %s (%lu)", (unsigned)((uint64_t)item->likes * 100 / votes),
+                 tr(STR_LIKE_IT), (unsigned long)votes);
+        ui_text_right(378, 111, 0.45f, item->likes >= item->dislikes ? COL_GREEN : COL_ORANGE, line);
+    }
 
     ui_badge(22, 92, 66, tr(STR_VERSION));
     ui_text_fit(94, 91, 130, 0.45f, COL_TEXT, item->version[0] ? item->version : "-");
@@ -434,7 +441,7 @@ static void item_info(const Item *item)
     line[0] = 0;
     if (has_update(item, &old)) snprintf(line, sizeof(line), "%s (%s %s)", tr(STR_UPDATE_AVAILABLE), tr(STR_YOU_HAVE), old->version);
     else if (e && installed_present(e)) snprintf(line, sizeof(line), "%s", tr(STR_INSTALLED));
-    if (line[0]) ui_text_fit(22, 111, 356, 0.45f, old ? COL_ORANGE : COL_GREEN, line);
+    if (line[0]) ui_text_fit(22, 111, votes ? 220 : 356, 0.45f, old ? COL_ORANGE : COL_GREEN, line);
     ui_text_wrap(22, 130, 356, 0.45f, COL_TEXT, item->description);
 }
 
@@ -620,6 +627,11 @@ static int in_order(const void *a, const void *b)
     int order = 0;
     if (sortMode == 1) order = (y->count > x->count) - (y->count < x->count);
     else if (sortMode == 2) order = strcmp(y->updated, x->updated);
+    else if (sortMode == 3) {
+        /* likes over dislikes, so one single vote does not win */
+        long a = (long)x->likes - x->dislikes, b = (long)y->likes - y->dislikes;
+        order = (b > a) - (b < a);
+    }
     /* the catalog comes by name, which settles the rest */
     return order ? order : *(const int *)a - *(const int *)b;
 }
@@ -638,7 +650,7 @@ static bool shown(const Item *item)
 
 static void filter_menu(void)
 {
-    static const StringId sorts[] = { STR_SORT_NAME, STR_SORT_POPULAR, STR_SORT_RECENT };
+    static const StringId sorts[] = { STR_SORT_NAME, STR_SORT_POPULAR, STR_SORT_RECENT, STR_SORT_LIKED };
     static const StringId shows[] = { STR_ALL, STR_ONLY_INSTALLED, STR_ONLY_UPDATES, STR_ONLY_FAVORITES };
     int row = 0;
     while (!g_quit) {
@@ -651,7 +663,7 @@ static void filter_menu(void)
         /* A changes the value, B goes back to the list */
         row = ui_menu_at(tr(STR_HINT_STORE_FILTERS), items, 3, row);
         if (row < 0) return;
-        if (row == 0) sortMode = (sortMode + 1) % 3;
+        if (row == 0) sortMode = (sortMode + 1) % 4;
         else if (row == 1) showMode = (showMode + 1) % 4;
         else categoryMode = (categoryMode + 1) % (CATEGORY_COUNT + 1);
     }
@@ -714,7 +726,7 @@ static void show_list(int type, bool official)
             }
         if (scroll < 0) scroll = 0;
         keep[0] = 0;
-        static const StringId sorts[] = { STR_SORT_NAME, STR_SORT_POPULAR, STR_SORT_RECENT };
+        static const StringId sorts[] = { STR_SORT_NAME, STR_SORT_POPULAR, STR_SORT_RECENT, STR_SORT_LIKED };
         if (search[0])
             snprintf(title, sizeof(title), "%s - %s: %s", tr(type ? STR_APPS : STR_GAMES),
                      tr(official ? STR_IKERS : STR_ONLINE), search);

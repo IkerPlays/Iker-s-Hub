@@ -22,6 +22,7 @@ typedef struct {
     Download cia;     /* url empty when missing */
     Download dsx;
     uint32_t count;   /* times downloaded */
+    uint32_t likes, dislikes;
     char updated[32]; /* ISO date, "" when unknown */
     char slug[72];    /* the name in its web address */
     char category[16];

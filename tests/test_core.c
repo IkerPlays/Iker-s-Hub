@@ -100,8 +100,25 @@ static void test_zip(void)
     assert(system("rm -rf zt zt.zip zbad.zip zo") == 0);
 }
 
+static void test_catalog_extras(void)
+{
+    Catalog catalog;
+    assert(catalog_parse("{\"items\":[{\"id\":\"1\",\"name\":\"A\",\"likes\":3,\"dislikes\":-2,\"slug\":\"a\",\"category\":\"puzzle\","
+                         "\"featured\":true,\"repo\":\"a/b\"}]}", &catalog));
+    assert(catalog.items[0].likes == 3 && !catalog.items[0].dislikes && catalog.items[0].featured);
+    assert(catalog.items[0].hasRepo && !strcmp(catalog.items[0].slug, "a"));
+    catalog_free(&catalog);
+    Version list[2];
+    assert(versions_parse("{}", list, 2) == -1);
+    assert(versions_parse("{\"versions\":[{\"version\":\"v1\",\"downloads\":[]},"
+                          "{\"version\":\"v2\",\"date\":\"2026-01-02\",\"downloads\":[{\"format\":\"cia\",\"url\":\"https://x/a.cia\"}]}]}",
+                          list, 2) == 1);
+    assert(!strcmp(list[0].version, "v2") && list[0].cia.url[0] && !list[0].dsx.url[0]);
+}
+
 int main(void)
 {
+    test_catalog_extras();
     test_versions();
     test_urls();
     test_cia();

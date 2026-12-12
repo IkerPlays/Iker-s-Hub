@@ -26,6 +26,12 @@ static const char *text(const cJSON *object, const char *key)
     return cJSON_IsString(value) ? value->valuestring : "";
 }
 
+static uint32_t whole(const cJSON *object, const char *key)
+{
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(object, key);
+    return cJSON_IsNumber(v) && v->valuedouble > 0 && v->valuedouble < 4e9 ? (uint32_t)v->valuedouble : 0;
+}
+
 static char *copy(const char *in, size_t max)
 {
     size_t n = strlen(in);
@@ -90,6 +96,8 @@ bool catalog_parse(const char *json, Catalog *out)
         const cJSON *count = cJSON_GetObjectItemCaseSensitive(entry, "count");
         if (cJSON_IsNumber(count) && count->valuedouble > 0 && count->valuedouble < 4e9)
             item->count = (uint32_t)count->valuedouble;
+        item->likes = whole(entry, "likes");
+        item->dislikes = whole(entry, "dislikes");
         utf8_copy(item->updated, sizeof(item->updated), text(entry, "updated"));
         utf8_copy(item->slug, sizeof(item->slug), text(entry, "slug"));
         utf8_copy(item->category, sizeof(item->category), text(entry, "category"));
