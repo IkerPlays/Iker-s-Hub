@@ -1,7 +1,9 @@
 // The page of one game or app.
 import {
-  $, CATEGORIES, api, approval, authorPath, day, el, favorites, icon, notice, picture, plural, size, state, toggleFavorite,
+  $, api, approval, authorPath, category, cover, day, el, favorites, icon, notice, number, picture, size, state, toggleFavorite,
 } from "./common.js";
+import { svg } from "./icons.js";
+import { t } from "./i18n.js";
 import { parseRepo } from "./forges.js";
 import { absolute } from "./media.js";
 
@@ -46,7 +48,7 @@ async function share(item) {
   try {
     if (navigator.share) return await navigator.share({ title: item.name, url });
     await navigator.clipboard.writeText(url);
-    notice("Enlace copiado.");
+    notice(t("Enlace copiado."));
   } catch (error) {
     if (error.name !== "AbortError") notice(url);
   }
@@ -54,44 +56,44 @@ async function share(item) {
 
 function downloads(item) {
   const main = item.downloads.find((d) => d.format === "cia") || item.downloads[0];
-  const label = (d) => `Descargar ${d.format.toUpperCase()}${d.size ? ` · ${size(d.size)}` : ""}`;
+  const label = (d) => `${t("Descargar {0}", d.format.toUpperCase())}${d.size ? ` · ${size(d.size)}` : ""}`;
   return el("div", { className: "downloads" }, item.downloads.map((download) =>
     el("a", { className: download === main ? "button play" : "button", href: download.url, rel: "noopener",
-      textContent: label(download), onclick: () => countDownload(item.id) })));
+      onclick: () => countDownload(item.id) }, svg("download"), label(download))));
 }
 
 function actions(item) {
   const cia = item.downloads.find((download) => download.format === "cia");
   const star = el("button", { onclick: () => draw(toggleFavorite(item.id)) });
   const draw = (on) => {
-    star.textContent = on ? "★ En favoritos" : "☆ Favorito";
+    star.replaceChildren(svg("star", on ? "filled" : ""), t(on ? "En favoritos" : "Favorito"));
     star.classList.toggle("on", on);
   };
   draw(favorites().has(item.id));
   return el("div", { className: "row" },
     star,
-    cia && el("button", { textContent: "QR", onclick: () => {
+    cia && el("button", { onclick: () => {
       countDownload(item.id);
-      showQr(item.name, cia.url, "Iker's Hub → File Manager → Escanear QR");
-    } }),
-    el("button", { textContent: "Compartir", onclick: () => share(item) }));
+      showQr(item.name, cia.url, t("Iker's Hub → File Manager → Escanear QR"));
+    } }, svg("qr"), t("QR")),
+    el("button", { onclick: () => share(item) }, svg("share"), t("Compartir")));
 }
 
 function rating(item) {
   const counts = { likes: item.likes || 0, dislikes: item.dislikes || 0 };
   let mine = 0;
-  const up = el("button", { className: "vote", onclick: () => vote(1) });
-  const down = el("button", { className: "vote", onclick: () => vote(-1) });
+  const up = el("button", { className: "vote", title: t("Me gusta"), onclick: () => vote(1) });
+  const down = el("button", { className: "vote", title: t("No me gusta"), onclick: () => vote(-1) });
   const fill = el("span");
   const text = el("p", { className: "meta" });
   const draw = () => {
-    up.textContent = `👍 ${counts.likes}`;
-    down.textContent = `👎 ${counts.dislikes}`;
+    up.replaceChildren(svg("like"), number(counts.likes));
+    down.replaceChildren(svg("dislike"), number(counts.dislikes));
     up.classList.toggle("on", mine === 1);
     down.classList.toggle("on", mine === -1);
     const percent = approval(counts);
     fill.style.width = `${percent ?? 0}%`;
-    text.textContent = percent === null ? "Sin valoraciones todavía" : `A un ${percent}% le gusta`;
+    text.textContent = percent === null ? t("Sin valoraciones todavía") : t("A un {0}% le gusta", percent);
   };
   // the catalog is a little old; the database has the numbers of right now
   const reload = async () => {
@@ -104,14 +106,14 @@ function rating(item) {
     draw();
   };
   const vote = async (value) => {
-    if (!state.user) return notice("Entra con tu cuenta para valorar.");
+    if (!state.user) return notice(t("Entra con tu cuenta para valorar."));
     up.disabled = down.disabled = true;
     const table = state.db.from("ratings");
     const { error } = mine === value
       ? await table.delete().eq("item_id", item.id)
       : await table.upsert({ item_id: item.id, value }, { onConflict: "item_id,user_id" });
     up.disabled = down.disabled = false;
-    if (error) return notice("No se pudo guardar el voto. ¿Está al día la base de datos?");
+    if (error) return notice(t("No se pudo guardar el voto. ¿Está al día la base de datos?"));
     await reload();
   };
   draw();
@@ -129,16 +131,16 @@ function gallery(images) {
   const thumbs = el("div", { className: "thumbs" });
   const go = (next) => {
     at = (next + images.length) % images.length;
-    main.replaceChildren(picture(images[at], "shot", `Captura ${at + 1}`),
+    main.replaceChildren(picture(images[at], "shot", t("Captura {0}", at + 1)),
       ...(images.length > 1 ? [
-        el("button", { className: "arrow left", textContent: "‹", ariaLabel: "Anterior", onclick: () => go(at - 1) }),
-        el("button", { className: "arrow right", textContent: "›", ariaLabel: "Siguiente", onclick: () => go(at + 1) }),
+        el("button", { className: "arrow left", ariaLabel: t("Anterior"), onclick: () => go(at - 1) }, svg("left")),
+        el("button", { className: "arrow right", ariaLabel: t("Siguiente"), onclick: () => go(at + 1) }, svg("right")),
       ] : []));
     [...thumbs.children].forEach((node, i) => node.classList.toggle("active", i === at));
   };
   if (images.length > 1) {
     thumbs.append(...images.map((src, i) =>
-      el("button", { ariaLabel: `Captura ${i + 1}`, onclick: () => go(i) }, picture(src, "thumb"))));
+      el("button", { ariaLabel: t("Captura {0}", i + 1), onclick: () => go(i) }, picture(src, "thumb"))));
   }
   go(0);
   return el("div", { className: "gallery" }, main, thumbs);
@@ -195,14 +197,14 @@ function releaseCard(release, details, item, open) {
       el("a", { href: asset.url, textContent: asset.name, rel: "noopener",
         onclick: () => /\.(cia|3dsx)$/i.test(asset.name) && countDownload(item.id) }),
       el("span", { className: "meta", textContent:
-        [size(asset.size), asset.downloads ? plural(asset.downloads, "descarga", "descargas") : ""].filter(Boolean).join(" · ") })));
+        [size(asset.size), asset.downloads ? t("Descargas: {0}", number(asset.downloads)) : ""].filter(Boolean).join(" · ") })));
   return el("details", { className: "release", open },
     el("summary", {},
       el("strong", { textContent: release.name }),
-      release.prerelease && el("span", { className: "chip warn", textContent: "Pre-release" }),
+      release.prerelease && el("span", { className: "chip warn", textContent: t("Pre-release") }),
       el("span", { className: "meta", textContent: [release.tag, day(release.date)].filter(Boolean).join(" · ") })),
     release.notes ? markdown(release.notes, details) : null,
-    assets.length ? el("ul", { className: "assets" }, assets) : el("p", { className: "meta", textContent: "Sin archivos." }));
+    assets.length ? el("ul", { className: "assets" }, assets) : el("p", { className: "meta", textContent: t("Sin archivos.") }));
 }
 
 function tabs(entries) {
@@ -224,9 +226,7 @@ function tabs(entries) {
 
 const box = (title, ...children) => el("section", { className: "box" }, el("h3", { textContent: title }), children);
 const out = (href, textContent) => el("a", { href, textContent, target: "_blank", rel: "noopener noreferrer" });
-const avatar = (person) =>
-  el("a", { href: person.url, target: "_blank", rel: "noopener noreferrer", title: person.name, className: "person" },
-    picture(person.avatar, "avatar", person.name));
+const fact = (name, text) => el("li", {}, svg(name), text);
 
 const COLORS = ["#7c5cff", "#1fbf8f", "#f0a93b", "#e5604d", "#3ba7e5", "#c65cd8"];
 
@@ -245,46 +245,84 @@ function languages(all) {
     // GitLab already gives percentages; the others give bytes
     return el("li", {}, dot, `${name} ${((100 * n) / total).toFixed(0)}%`);
   }));
-  return box("Lenguajes", bar, names);
+  return box(t("Lenguajes"), bar, names);
+}
+
+const releasePage = (details, forge, release) =>
+  release.url || `${details.url}${forge.kind === "gitlab" ? "/-" : ""}/releases/tag/${encodeURIComponent(release.tag)}`;
+
+// Pressing it unrolls the releases right there, each with its own buttons.
+function releaseDrawer(item, details, forge) {
+  const rows = details.releases.map((release, i) => {
+    const files = release.assets.filter((asset) => /\.(cia|3dsx)$/i.test(asset.name));
+    const row = el("li", {},
+      el("div", { className: "drawer-head" },
+        el("strong", { textContent: release.tag || release.name }),
+        i === 0 && el("span", { className: "chip ok", textContent: t("Último") }),
+        release.prerelease && el("span", { className: "chip warn", textContent: t("Pre-release") }),
+        el("span", { className: "meta", textContent: day(release.date) })),
+      el("div", { className: "row" },
+        files.map((asset) => el("a", { className: "mini", href: asset.url, rel: "noopener", title: asset.name,
+          onclick: () => countDownload(item.id) }, svg("download"), asset.name.split(".").pop().toUpperCase())),
+        el("a", { className: "mini", href: releasePage(details, forge, release), target: "_blank", rel: "noopener noreferrer" },
+          svg("external"), forge.name)));
+    row.style.setProperty("--i", Math.min(i, 8));
+    return row;
+  });
+  const drawer = el("div", { className: "drawer", inert: true }, el("div", {}, el("ul", {}, rows)));
+  const latest = details.releases[0];
+  const handle = el("button", { className: "drawer-handle", ariaExpanded: "false", onclick: () => {
+    const open = drawer.classList.toggle("open");
+    drawer.inert = !open;
+    handle.ariaExpanded = String(open);
+  } },
+    el("span", {}, el("strong", { textContent: latest.tag || latest.name }),
+      el("span", { className: "meta", textContent: `${t("Releases ({0})", details.releases.length)} · ${day(latest.date)}` })),
+    svg("down", "turn"));
+  return box(t("Releases"), handle, drawer);
+}
+
+// One creator: the picture from the forge, the link to the profile here.
+function creator(item, details) {
+  const face = details?.owner?.avatar
+    ? picture(details.owner.avatar, "avatar")
+    : el("span", { className: "avatar letter", textContent: item.author.slice(0, 1).toUpperCase() });
+  return box(t("Creador"),
+    el("a", { className: "creator", href: authorPath(item.author) }, face, el("span", { textContent: item.author }), svg("right")));
 }
 
 function sidebar(item, details) {
   const forge = item.repo ? parseRepo(item.repo) : null;
-  const latest = details?.releases?.[0];
+  const others = (details?.contributors || []).filter((c) => c.name !== details.owner?.name);
   return [
-    details && box("Acerca de",
+    creator(item, details),
+    details?.releases?.length ? releaseDrawer(item, details, forge) : null,
+    details && box(t("Acerca de"),
       details.description && el("p", { textContent: details.description }),
-      details.website?.startsWith("https://") && el("p", {}, out(details.website, "Página web")),
-      details.topics?.length ? el("div", { className: "chips" }, details.topics.slice(0, 10).map((t) =>
-        el("span", { className: "chip", textContent: t }))) : null,
+      details.website?.startsWith("https://") && el("p", {}, out(details.website, t("Página web"))),
+      details.topics?.length ? el("div", { className: "chips" }, details.topics.slice(0, 10).map((topic) =>
+        el("span", { className: "chip", textContent: topic }))) : null,
       el("ul", { className: "facts" },
-        el("li", { textContent: `★ ${plural(details.stars, "estrella", "estrellas")}` }),
-        el("li", { textContent: `⑂ ${plural(details.forks, "fork", "forks")}` }),
-        details.license && el("li", { textContent: `⚖ ${details.license}` })),
-      el("p", {}, out(details.url, `Ver en ${forge.name}`))),
-    latest && box("Releases",
-      el("p", {}, out(details.url + (forge.kind === "gitlab" ? "/-/releases" : "/releases"), plural(details.releases.length, "release", "releases"))),
-      el("p", {}, el("strong", { textContent: latest.tag }), " ", el("span", { className: "chip ok", textContent: "Último" })),
-      el("p", { className: "meta", textContent: day(latest.date) })),
-    box("Creador",
-      el("p", {}, el("a", { href: authorPath(item.author), textContent: item.author })),
-      details?.owner?.name && el("div", { className: "row" }, avatar(details.owner), out(details.owner.url, details.owner.name))),
-    details?.funding?.length ? box("Apoyar",
-      el("div", { className: "chips" }, details.funding.map((f) => {
-        const link = out(f.url, `♥ ${f.platform === "custom" ? "Donar" : f.platform.replaceAll("_", " ")}: ${f.name.replace(/^https:\/\//, "")}`);
-        link.className = "chip heart";
-        return link;
-      }))) : null,
-    details?.contributors?.length ? box("Colaboradores", el("div", { className: "people" }, details.contributors.map(avatar))) : null,
+        fact("star", t("Estrellas: {0}", number(details.stars))),
+        fact("fork", t("Forks: {0}", number(details.forks))),
+        details.license && fact("scale", details.license)),
+      el("p", {}, out(details.url, t("Ver en {0}", forge.name)))),
+    details?.funding?.length ? box(t("Apoyar"),
+      el("div", { className: "chips" }, details.funding.map((f) =>
+        el("a", { className: "chip heart", href: f.url, target: "_blank", rel: "noopener noreferrer" }, svg("heart"),
+          `${f.platform === "custom" ? t("Donar") : f.platform.replaceAll("_", " ")}: ${f.name.replace(/^https:\/\//, "")}`)))) : null,
+    others.length ? box(t("Colaboradores"), el("div", { className: "people" }, others.map((person) =>
+      el("a", { href: person.url, target: "_blank", rel: "noopener noreferrer", title: person.name, className: "person" },
+        picture(person.avatar, "avatar", person.name))))) : null,
     details ? languages(details.languages) : null,
-    box("¿Algo va mal?",
-      details?.issues && el("p", {}, out(details.issues, "Issues del proyecto")),
-      el("button", { textContent: "⚑ Reportar", onclick: () => report(item) })),
+    box(t("¿Algo va mal?"),
+      details?.issues && el("p", {}, out(details.issues, t("Issues del proyecto"))),
+      el("button", { onclick: () => report(item) }, svg("flag"), t("Reportar"))),
   ];
 }
 
 function report(item) {
-  if (!state.user) return notice("Entra con tu cuenta para avisar de un problema.");
+  if (!state.user) return notice(t("Entra con tu cuenta para avisar de un problema."));
   const dialog = $("#report-dialog");
   const form = dialog.querySelector("form");
   form.reset();
@@ -294,39 +332,41 @@ function report(item) {
     const reason = form.elements.reason.value.trim();
     if (reason.length < 3) return form.elements.reason.focus();
     dialog.close();
-    if (await api("/api/report", { id: item.id, reason })) notice("Aviso enviado. Gracias.");
+    if (await api("/api/report", { id: item.id, reason })) notice(t("Aviso enviado. Gracias."));
   };
   dialog.showModal();
 }
 
 export function itemPage(item) {
   const images = item.screenshotSources || [];
-  const stage = el("div", { className: "stage-slot" }, gallery(images) || el("div", { className: "no-shots" }, icon(item, "cover-icon")));
+  const stage = el("div", { className: "stage-slot" },
+    gallery(images) || el("div", { className: "no-shots" }, cover(item, "")));
   const side = el("aside", {}, sidebar(item, null));
   const main = el("div", { className: "content-slot" });
   const sizeOfMain = (item.downloads.find((d) => d.format === "cia") || item.downloads[0])?.size;
 
   const description = () => [
-    el("p", { className: "text", textContent: item.description || "Sin descripción." }),
-    item.notes && el("h3", { textContent: `Novedades ${item.version}` }),
+    el("p", { className: "text", textContent: item.description || t("Sin descripción.") }),
+    item.notes && el("h3", { textContent: t("Novedades {0}", item.version) }),
     item.notes && el("p", { className: "text", textContent: item.notes }),
   ];
   const content = (details) => {
-    const entries = [{ title: "Descripción", content: description }];
+    const entries = [{ title: t("Descripción"), content: description }];
     if (details?.releases.length) {
-      entries.push({ title: `Releases (${details.releases.length})`,
+      entries.push({ title: t("Releases ({0})", details.releases.length),
         content: () => details.releases.map((r, i) => releaseCard(r, details, item, i === 0)) });
     }
     if (details?.readme) entries.push({ title: "README", content: () => markdown(details.readme, details) });
     return tabs(entries);
   };
   main.append(content(null));
-  if (item.repo) main.append(el("p", { className: "meta loading-more", textContent: "Cargando releases y README…" }));
+  if (item.repo) main.append(el("p", { className: "meta loading-more", textContent: t("Cargando releases y README…") }));
 
   project(item).then((details) => {
     main.replaceChildren(content(details));
     if (!details) {
-      if (item.repo) main.append(el("p", { className: "meta", textContent: "No se han podido cargar los releases ahora mismo." }));
+      if (item.repo)
+        main.append(el("p", { className: "meta", textContent: t("No se han podido cargar los releases ahora mismo.") }));
       return;
     }
     side.replaceChildren(...sidebar(item, details).filter(Boolean));
@@ -337,25 +377,25 @@ export function itemPage(item) {
 
   return [
     el("p", { className: "crumbs" },
-      el("a", { href: item.type === "app" ? "/apps" : "/juegos", textContent: item.type === "app" ? "Apps" : "Juegos" }),
+      el("a", { href: item.type === "app" ? "/apps" : "/juegos", textContent: t(item.type === "app" ? "Apps" : "Juegos") }),
       " / ", item.name),
     el("div", { className: "hero" },
       stage,
       el("div", { className: "info" },
         el("div", { className: "head" }, icon(item, "icon big"),
           el("div", {}, el("h1", { textContent: item.name }),
-            el("p", { className: "meta" }, "de ", el("a", { href: authorPath(item.author), textContent: item.author })))),
+            el("p", { className: "meta" }, `${t("de")} `, el("a", { href: authorPath(item.author), textContent: item.author })))),
         el("div", { className: "chips" },
           item.official && el("span", { className: "chip ok", textContent: "Iker's" }),
-          item.category && el("span", { className: "chip", textContent: CATEGORIES[item.category] })),
+          item.category && el("span", { className: "chip", textContent: category(item.category) })),
         downloads(item),
         actions(item),
         rating(item),
         el("dl", { className: "stats" },
-          stat("Descargas", (item.count || 0).toLocaleString("es")),
-          stat("Versión", item.version),
-          stat("Actualizado", day(item.updated)),
-          stat("Tamaño", size(sizeOfMain))))),
+          stat(t("Descargas"), number(item.count)),
+          stat(t("Versión"), item.version),
+          stat(t("Actualizado"), day(item.updated)),
+          stat(t("Tamaño"), size(sizeOfMain))))),
     el("div", { className: "columns" }, main, side),
   ];
 }

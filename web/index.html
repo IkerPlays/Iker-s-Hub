@@ -4,6 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Iker's Hub</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Nunito:wght@400;600;700;800&display=swap">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
@@ -18,6 +22,9 @@
         <a href="/admin" id="admin-tab" hidden>Admin</a>
         <a href="/cuenta" id="account-tab">Entrar</a>
       </nav>
+      <label class="language" title="Language"><span id="language-icon"></span>
+        <select id="language" aria-label="Idioma"></select>
+      </label>
     </div>
   </header>
 
@@ -92,6 +99,11 @@
       </div>
     </section>
   </main>
+
+  <footer>
+    <span>Hecho por Iker's Studio</span>
+    <a href="https://github.com/IkerPlays/Iker-s-Hub" target="_blank" rel="noopener">Código en GitHub</a>
+  </footer>
 
   <dialog id="qr-dialog">
     <h3 id="qr-name"></h3>

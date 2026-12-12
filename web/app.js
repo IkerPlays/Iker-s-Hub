@@ -3,6 +3,8 @@ import { $, itemPath, notice, state } from "./common.js";
 import { authorPage, favoritesPage, home, list } from "./browse.js";
 import { itemPage } from "./item.js";
 import { startAccounts } from "./account.js";
+import { svg } from "./icons.js";
+import { LANGUAGES, chosenLanguage, setLanguage, t, translatePage } from "./i18n.js";
 
 const TITLE = "Iker's Hub";
 // these are already in the page; the rest are drawn when visited
@@ -16,17 +18,17 @@ function view(path) {
       return part;
     }
   });
-  if (!section) return { nodes: home(), title: "Juegos y apps para 3DS" };
-  if (section === "juegos") return { nodes: list("game"), title: "Juegos" };
-  if (section === "apps") return { nodes: list("app"), title: "Apps" };
-  if (section === "favoritos") return { nodes: favoritesPage(), title: "Favoritos" };
+  if (!section) return { nodes: home(), title: t("Juegos y apps para 3DS") };
+  if (section === "juegos") return { nodes: list("game"), title: t("Juegos") };
+  if (section === "apps") return { nodes: list("app"), title: t("Apps") };
+  if (section === "favoritos") return { nodes: favoritesPage(), title: t("Favoritos") };
   if (section === "autor" && name) return { nodes: authorPage(name), title: name };
   if ((section === "juego" || section === "app") && name && state.loaded) {
     const item = state.catalog.find((entry) => entry.slug === name || entry.id === name);
     if (item) return { nodes: itemPage(item), title: item.name };
   }
   if ((section === "juego" || section === "app") && !state.loaded) return { nodes: home(), title: "" };
-  return { nodes: [Object.assign(document.createElement("p"), { className: "empty", textContent: "Eso ya no está en el catálogo." })], title: "" };
+  return { nodes: [Object.assign(document.createElement("p"), { className: "empty", textContent: t("Eso ya no está en el catálogo.") })], title: "" };
 }
 
 function render({ keepScroll = false } = {}) {
@@ -41,12 +43,40 @@ function render({ keepScroll = false } = {}) {
   const { nodes, title } = view(path);
   const page = $("#page");
   page.replaceChildren(...nodes.flat().filter(Boolean));
+  reveal(page);
   page.classList.remove("enter");
   void page.offsetWidth;
   page.classList.add("enter");
   document.title = title ? `${title} · ${TITLE}` : TITLE;
   if (!keepScroll) scrollTo(0, 0);
 }
+
+// sections appear as they are scrolled to
+const seen = "IntersectionObserver" in window && new IntersectionObserver((entries) => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    entry.target.classList.add("seen");
+    seen.unobserve(entry.target);
+  }
+}, { rootMargin: "0px 0px -40px" });
+let drawnPath = "";
+function reveal(page) {
+  // a redraw of the same page (new data, signing in) must not blink
+  const again = drawnPath === location.pathname;
+  drawnPath = location.pathname;
+  for (const node of page.querySelectorAll(".reveal")) {
+    if (again || !seen) node.classList.add("seen");
+    else seen.observe(node);
+  }
+}
+
+const picker = $("#language");
+picker.append(new Option(t("Automático"), ""), ...Object.entries(LANGUAGES).map(([code, name]) => new Option(name, code)));
+picker.value = chosenLanguage();
+picker.addEventListener("change", () => setLanguage(picker.value));
+$("#language-icon").append(svg("globe"));
+addEventListener("go", (event) => go(event.detail));
+translatePage();
 
 export function go(path) {
   if (path !== location.pathname) history.pushState(null, "", path);

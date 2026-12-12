@@ -1,5 +1,6 @@
 // Accounts, the proposal form and the admin page.
-import { $, CATEGORIES, api, day, el, itemPath, notice, run, state } from "./common.js";
+import { $, CATEGORIES, api, category, day, el, itemPath, notice, run, state } from "./common.js";
+import { t } from "./i18n.js";
 import { PICTURE_URL, cleanRepo, lookupRepo, parseRepo } from "./forges.js";
 
 // given by app.js: reload the catalog, and go to a page
@@ -52,7 +53,8 @@ function clearFilled() {
 
 function releaseNote(info) {
   if (!info.files) return "";
-  if (!info.files.length) return "Este repositorio no tiene ningún release con .cia o .3dsx: no habrá descarga hasta que lo tenga.";
+  if (!info.files.length)
+    return t("Este repositorio no tiene ningún release con .cia o .3dsx: no habrá descarga hasta que lo tenga.");
   return `Release ${info.version}: ${info.files.join(", ")}`;
 }
 
@@ -73,13 +75,13 @@ async function fillFromRepo() {
     if (field.value.trim() || !info[name]) continue;
     field.value = filled[name] = info[name].slice(0, field.maxLength);
   }
-  if (!info.description && !description.value.trim()) description.placeholder = ASK_DESCRIPTION;
+  if (!info.description && !description.value.trim()) description.placeholder = t(ASK_DESCRIPTION);
   $("#repo-note").textContent = releaseNote(info);
   return info;
 }
 form.elements.github_repo.addEventListener("change", fillFromRepo);
 
-const formTitle = () => (state.isAdmin ? "Publicar un juego o app" : "Proponer un juego o app");
+const formTitle = () => t(state.isAdmin ? "Publicar un juego o app" : "Proponer un juego o app");
 
 function resetForm() {
   editing = null;
@@ -90,7 +92,7 @@ function resetForm() {
   clearFilled();
   $("#cancel-edit").hidden = true;
   $("#form-title").textContent = formTitle();
-  $("#send").textContent = state.isAdmin ? "Publicar" : "Enviar propuesta";
+  $("#send").textContent = t(state.isAdmin ? "Publicar" : "Enviar propuesta");
 }
 $("#cancel-edit").addEventListener("click", resetForm);
 
@@ -106,16 +108,16 @@ function fillForm(row) {
 function edit(row) {
   fillForm(row);
   editing = row;
-  $("#form-title").textContent = `Editar: ${row.name}`;
-  $("#send").textContent = "Guardar";
+  $("#form-title").textContent = t("Editar: {0}", row.name);
+  $("#send").textContent = t("Guardar");
   form.scrollIntoView();
 }
 
 function proposeChange(row) {
   fillForm(row);
   target = row;
-  $("#form-title").textContent = `Cambios a: ${row.name}`;
-  $("#send").textContent = "Proponer cambios";
+  $("#form-title").textContent = t("Cambios a: {0}", row.name);
+  $("#send").textContent = t("Proponer cambios");
   form.scrollIntoView();
 }
 
@@ -123,17 +125,17 @@ function editProposal(row) {
   fillForm(row);
   proposalEdit = row;
   $("#official-row").hidden = true;
-  $("#form-title").textContent = `Editar propuesta: ${row.name}`;
-  $("#send").textContent = row.status === "rejected" ? "Enviar de nuevo" : "Guardar cambios";
+  $("#form-title").textContent = t("Editar propuesta: {0}", row.name);
+  $("#send").textContent = t(row.status === "rejected" ? "Enviar de nuevo" : "Guardar cambios");
   form.scrollIntoView();
 }
 
 const editButton = (row) =>
-  el("button", { textContent: row.status === "rejected" ? "Corregir y reenviar" : "Editar", onclick: () => editProposal(row) });
+  el("button", { textContent: t(row.status === "rejected" ? "Corregir y reenviar" : "Editar"), onclick: () => editProposal(row) });
 
 function describe(row, ...extra) {
   const source = row.github_repo || row.cia_url || row.dsx_url;
-  const line = [STATUS[row.status], row.type === "game" ? "Juego" : "App", row.author].join(" · ");
+  const line = [t(STATUS[row.status]), t(row.type === "game" ? "Juego" : "App"), row.author].join(" · ");
   return el("li", {},
     el("strong", { textContent: row.name }),
     el("div", { className: "meta", textContent: line }),
@@ -153,8 +155,8 @@ const pageOf = (id) => {
 function owned(row) {
   return describe(row,
     el("div", { className: "row" },
-      el("button", { textContent: "Proponer cambios", onclick: () => proposeChange(row) }),
-      row.status === "approved" && el("a", { href: pageOf(row.id), textContent: "Ver su página" })));
+      el("button", { textContent: t("Proponer cambios"), onclick: () => proposeChange(row) }),
+      row.status === "approved" && el("a", { href: pageOf(row.id), textContent: t("Ver su página") })));
 }
 
 function proposal(row) {
@@ -227,8 +229,8 @@ async function refresh() {
   const rows = await run(state.db.from("submissions").select("*").order("created_at", { ascending: false }).limit(500));
   if (!rows) return;
   $("#mine").replaceChildren(...rows.filter((r) => r.user_id === state.user.id).map((r) => describe(r,
-    r.target_item && el("div", { className: "meta", textContent: "Cambio a algo publicado" }),
-    r.reject_reason && el("div", { className: "reason", textContent: `Motivo: ${r.reject_reason}` }),
+    r.target_item && el("div", { className: "meta", textContent: t("Cambio a algo publicado") }),
+    r.reject_reason && el("div", { className: "reason", textContent: t("Motivo: {0}", r.reject_reason) }),
     issueLink(r),
     r.status !== "approved" && el("div", { className: "row" }, editButton(r)))));
   const mine = state.isAdmin ? [] : await run(state.db.from("items").select("*").eq("owner", state.user.id).limit(100));
@@ -271,9 +273,9 @@ async function setUser(next) {
   $("#auth-form").hidden = Boolean(state.user);
   $("#signed").hidden = !state.user;
   $("#who").textContent = state.user ? `${state.user.email}${state.isAdmin ? " (admin)" : ""}` : "";
-  $("#account-tab").textContent = state.user ? "Cuenta" : "Entrar";
+  $("#account-tab").textContent = t(state.user ? "Cuenta" : "Entrar");
   $("#admin-tab").hidden = !state.isAdmin;
-  $("#submit-tab").textContent = state.isAdmin ? "Publicar" : "Proponer";
+  $("#submit-tab").textContent = t(state.isAdmin ? "Publicar" : "Proponer");
   $("#official-row").hidden = !state.isAdmin;
   $("#public-note").hidden = state.isAdmin;
   form.hidden = !state.user;
@@ -299,25 +301,25 @@ form.addEventListener("submit", async (event) => {
     const info = await fillFromRepo();
     if (info && !description.value.trim()) {
       description.focus();
-      return notice(ASK_DESCRIPTION);
+      return notice(t(ASK_DESCRIPTION));
     }
   }
   const data = new FormData(form);
   const row = Object.fromEntries(FIELDS.map((name) => [name, String(data.get(name) || "").trim()]));
   if (row.github_repo && !cleanRepo(row.github_repo))
-    return notice("Pon un repositorio de GitHub (usuario/repo) o un enlace de GitLab, Codeberg o Gitea.");
+    return notice(t("Pon un repositorio de GitHub (usuario/repo) o un enlace de GitLab, Codeberg o Gitea."));
   row.github_repo = cleanRepo(row.github_repo);
-  if (!row.github_repo && !row.cia_url && !row.dsx_url) return notice("Pon un repositorio o un enlace de descarga.");
+  if (!row.github_repo && !row.cia_url && !row.dsx_url) return notice(t("Pon un repositorio o un enlace de descarga."));
   row.screenshots = String(data.get("screenshots") || "").split(/\s+/).filter(Boolean);
   const images = [row.icon_url, ...row.screenshots].filter(Boolean);
-  if (row.screenshots.length > 4) return notice("Como mucho 4 capturas.");
+  if (row.screenshots.length > 4) return notice(t("Como mucho 4 capturas."));
   if (images.some((url) => !PICTURE_URL.test(url)))
-    return notice("El icono y las capturas tienen que estar en GitHub, GitLab, Codeberg o Gitea.");
+    return notice(t("El icono y las capturas tienen que estar en GitHub, GitLab, Codeberg o Gitea."));
   const button = $("#send");
   button.disabled = true;
   let message = null;
   if (proposalEdit) {
-    if (await api("/api/submit", { ...row, id: proposalEdit.id })) message = "Propuesta actualizada.";
+    if (await api("/api/submit", { ...row, id: proposalEdit.id })) message = t("Propuesta actualizada.");
   } else if (state.isAdmin) {
     for (const name of ["github_repo", "cia_url", "dsx_url", "icon_url"]) row[name] ||= null;
     // left out when empty and new, so publishing works on a database not yet upgraded
@@ -327,9 +329,9 @@ form.addEventListener("submit", async (event) => {
     row.official = data.get("official") === "on";
     if (!editing) row.status = "approved";
     const query = editing ? state.db.from("items").update(row).eq("id", editing.id) : state.db.from("items").insert(row);
-    if (await run(query)) message = "Guardado.";
+    if (await run(query)) message = t("Guardado.");
   } else if (await api("/api/submit", { ...row, target_item: target?.id || "" })) {
-    message = "Enviado. Se publicará cuando un admin lo acepte.";
+    message = t("Enviado. Se publicará cuando un admin lo acepte.");
   }
   button.disabled = false;
   if (!message) return;
@@ -340,22 +342,22 @@ form.addEventListener("submit", async (event) => {
 
 $("#auth-form").addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (!state.db) return notice("Falta configurar Supabase en Netlify.");
+  if (!state.db) return notice(t("Falta configurar Supabase en Netlify."));
   const data = new FormData(event.target);
   const credentials = { email: data.get("email"), password: data.get("password") };
   const creating = event.submitter?.value === "up";
   const { data: result, error } = creating
     ? await state.db.auth.signUp({ ...credentials, options: { emailRedirectTo: location.origin } })
     : await state.db.auth.signInWithPassword(credentials);
-  if (error) return notice(error.message);
+  if (error) return notice(t(error.message));
   event.target.reset();
-  if (creating && !result.session) notice("Revisa tu email para confirmar la cuenta.");
+  if (creating && !result.session) notice(t("Revisa tu email para confirmar la cuenta."));
 });
 
 $("#sign-out").addEventListener("click", () => state.db.auth.signOut());
 
-form.elements.category.append(...Object.entries(CATEGORIES).map(([value, textContent]) =>
-  el("option", { value, textContent })));
+form.elements.category.append(...Object.keys(CATEGORIES).map((value) =>
+  el("option", { value, textContent: category(value) })));
 
 export async function startAccounts(given) {
   hooks = given;

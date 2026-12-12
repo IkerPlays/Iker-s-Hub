@@ -110,6 +110,7 @@ function release(raw, r) {
     tag: r.tag_name || "",
     name: r.name || raw.name || r.tag_name || "",
     date: r.published_at || r.created_at || "",
+    url: String(raw.html_url || raw._links?.self || "").startsWith("https://") ? raw.html_url || raw._links.self : "",
     prerelease: r.prerelease === true,
     notes: String(r.body || "").slice(0, 8000),
     assets: (r.assets || [])
@@ -157,5 +158,37 @@ export async function projectDetails(repo, options) {
     contributors: (Array.isArray(people) ? people : [])
       .filter((c) => c.type !== "Bot")
       .map((c) => person(c.login, c.avatar_url, c.html_url)),
+  };
+}
+
+// The profile of whoever owns the repository.
+export async function ownerProfile(repo, options) {
+  const { kind, host, path, name } = parseRepo(repo);
+  const login = path.split("/")[0];
+  const profile = { forge: name, login, name: "", avatar: "", bio: "", website: "", url: `https://${host}/${login}`,
+    followers: null, repos: null };
+  let data = null;
+  if (kind === "gitlab") {
+    const list = await getJson(`https://${host}/api/v4/users?username=${encodeURIComponent(login)}`, repo, options);
+    data = list?.[0];
+    if (!data) {
+      // a group, not a person
+      data = await getJson(`https://${host}/api/v4/groups/${encodeURIComponent(login)}?with_projects=false`, repo, options);
+      if (!data) return profile;
+    }
+  } else {
+    data = await getJson(kind === "gitea" ? `https://${host}/api/v1/users/${login}` : `https://api.github.com/users/${login}`,
+      repo, options);
+    if (!data) return profile;
+  }
+  const website = data.blog || data.website || data.website_url || "";
+  return {
+    ...profile,
+    name: data.name || data.full_name || "",
+    avatar: data.avatar_url || "",
+    bio: data.bio || data.description || "",
+    website: !website ? "" : /^https?:\/\//i.test(website) ? website.replace(/^http:/i, "https:") : `https://${website}`,
+    followers: data.followers ?? data.followers_count ?? null,
+    repos: data.public_repos ?? null,
   };
 }

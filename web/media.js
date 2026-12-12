@@ -2,6 +2,8 @@
 
 const PICTURE = /\.(png|jpe?g|gif|webp)$/i;
 const SKIP = /(^|\/)(node_modules|vendor|third[_-]?party|external|libs?|build|romfs\/gfx)\//i;
+// a picture of a QR code says nothing about the game
+const QR = /(^|[\/_\-. ])qr([\/_\-. ]|code|$)|qrcode|qrserver/i;
 const BADGE = /shields\.io|badge|\/workflows\/|buymeacoffee|ko-fi\.com|opencollective|sponsor|visitor|hits\./i;
 const SHOT_FOLDER = /(^|\/)(screenshots?|screens|capturas|gallery|previews?)\//i;
 const SHOT_NAME = /(screenshot|screen[-_ ]?\d|captura|preview)/i;
@@ -37,19 +39,29 @@ export function absolute(url, base) {
   }
 }
 
+export function isQr(url) {
+  try {
+    const { hostname, pathname } = new URL(url);
+    return QR.test(hostname) || QR.test(decodeURIComponent(pathname));
+  } catch {
+    return false;
+  }
+}
+
 export function readmeImages(markdown, base) {
   const found = [];
-  const pattern = /!\[[^\]]*\]\(\s*<?([^)\s>]+)|<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["']/gi;
+  const pattern = /!\[[^\]]*\]\(\s*<?([^)\s>]+)|<img\b[^>]*?\bsrc\s*=\s*["']([^"']+)["'][^>]*/gi;
   for (const match of String(markdown || "").matchAll(pattern)) {
     const url = absolute(match[1] || match[2], base);
-    if (url && !BADGE.test(url) && !found.includes(url)) found.push(url);
+    const about = /\balt\s*=\s*["'][^"']*\bQR\b/i.test(match[0]) || /^!\[[^\]]*\bQR\b/i.test(match[0]);
+    if (url && !about && !BADGE.test(url) && !isQr(url) && !found.includes(url)) found.push(url);
   }
   return found;
 }
 
 // paths are every file in the repository
 export function chooseMedia(paths, base, markdown = "") {
-  const files = paths.filter((path) => PICTURE.test(path) && !SKIP.test(path));
+  const files = paths.filter((path) => PICTURE.test(path) && !SKIP.test(path) && !QR.test(path));
   const depth = (path) => path.split("/").length;
   const url = (path) => base + encodePath(path);
 

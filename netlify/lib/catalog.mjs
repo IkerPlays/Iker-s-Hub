@@ -2,6 +2,7 @@
 // downloads from each project's latest release (GitHub, GitLab, Codeberg, Gitea).
 import { PICTURE_URL, normalizeRelease, parseRepo, releaseApi } from "../../web/forges.js";
 import { addSizes, headersFor, repoMedia } from "./project.mjs";
+import { isQr } from "../../web/media.js";
 
 // with a token GitHub allows enough questions to notice a release in a minute or two
 const CACHE_MS = 90 * 1000;
@@ -116,6 +117,7 @@ export function toItem(row, release, origin = "", found = null) {
   const icon = row.icon_url || assetUrls(release, "icon")[0] || (usable(found?.icon || "") ? found.icon : "");
   let shots = row.screenshots?.length ? row.screenshots : assetUrls(release, "screenshot");
   if (!shots.length) shots = (found?.screenshots || []).filter(usable);
+  if (!row.screenshots?.length) shots = shots.filter((url) => !isQr(url));
   return {
     id: row.id,
     type: row.type,
