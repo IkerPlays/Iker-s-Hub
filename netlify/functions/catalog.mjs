@@ -1,4 +1,5 @@
 import { buildCatalog } from "../lib/catalog.mjs";
+import { publicKey } from "../lib/keys.mjs";
 
 const json = (body, status, headers = {}) =>
   new Response(JSON.stringify(body), {
@@ -12,8 +13,8 @@ const json = (body, status, headers = {}) =>
 
 export default async () => {
   const url = process.env.SUPABASE_URL?.replace(/\/+$/, "");
-  const key = process.env.SUPABASE_ANON_KEY;
-  if (!url || !key) return json({ error: "Faltan SUPABASE_URL y SUPABASE_ANON_KEY" }, 500);
+  const key = publicKey(process.env);
+  if (!url || !key) return json({ error: "Faltan SUPABASE_URL y SUPABASE_PUBLISHABLE_KEY (nunca la secret)" }, 500);
 
   const query =
     "select=id,type,name,author,description,github_repo,cia_url,dsx_url,version,official" +

@@ -13,7 +13,7 @@ Descarga del [último release](https://github.com/IkerPlays/Iker-s-Hub/releases/
 2. **Netlify**: conecta este repositorio a un sitio. `netlify.toml` ya lo configura todo.
 3. En Netlify, *Environment variables*:
    - `SUPABASE_URL`: la URL del proyecto.
-   - `SUPABASE_ANON_KEY`: la clave publishable (o anon). **Nunca** la service_role.
+   - `SUPABASE_PUBLISHABLE_KEY`: la clave publishable (`sb_publishable_...`). **Nunca** la secret (`sb_secret_...`) ni la service_role: la web la rechaza.
    - `GITHUB_TOKEN` (recomendado): token sin permisos especiales; sin él GitHub limita las consultas de versiones.
 4. Vuelve a desplegar.
 5. En Supabase, *Authentication > URL Configuration*, pon como *Site URL* la dirección de Netlify.
