@@ -6,6 +6,8 @@
 #include "fsutil.h"
 #include "i18n.h"
 #include "install.h"
+#include "images.h"
+#include "phone.h"
 #include "ui.h"
 
 #include <dirent.h>
@@ -217,6 +219,45 @@ static void view_file(const char *path, const char *name, bool hex)
     free(data);
 }
 
+static bool is_picture(const char *name)
+{
+    return has_extension(name, ".png") || has_extension(name, ".jpg") || has_extension(name, ".jpeg") ||
+           has_extension(name, ".bmp");
+}
+
+static void view_picture(const char *path, const char *name)
+{
+    ui_status(tr(STR_LOADING), name);
+    C3D_Tex tex;
+    Tex3DS_SubTexture sub;
+    int width = 0, height = 0;
+    if (!images_file(path, &tex, &sub, &width, &height)) {
+        ui_error(tr(STR_NO_IMAGE));
+        return;
+    }
+    C2D_Image image = { &tex, &sub };
+    char size[32];
+    snprintf(size, sizeof(size), "%d x %d", width, height);
+    while (!g_quit) {
+        ui_begin();
+        ui_top_plain();
+        ui_image(image, 0, 0, 400, 240);
+        ui_bottom();
+        ui_panel(10, 20, 300, 90);
+        ui_text_fit(22, 34, 276, 0.55f, COL_TEXT, name);
+        ui_text(22, 66, 0.45f, COL_DIM, size);
+        ui_tabs(tr(STR_BACK), NULL);
+        ui_end();
+        hidScanInput();
+        u32 down = hidKeysDown();
+        if ((down & (KEY_B | KEY_A)) || ui_tab_touched(down) == 1) break;
+    }
+    /* frames without it, so the GPU is done with the texture */
+    ui_status(tr(STR_LOADING), "");
+    ui_status(tr(STR_LOADING), "");
+    C3D_TexDelete(&tex);
+}
+
 /* ---- actions ---- */
 
 static bool zip_tick(void *ctx, const char *name, uint64_t done, uint64_t total)
@@ -313,12 +354,12 @@ static void actions(Browser *b, int sel)
 {
     static const StringId names[] = {
         STR_INSTALL, STR_EXTRACT, STR_COPY, STR_MOVE, STR_PASTE, STR_RENAME, STR_DELETE,
-        STR_NEW_FOLDER, STR_VIEW_TEXT, STR_VIEW_HEX, STR_INSTALL_ALL
+        STR_NEW_FOLDER, STR_VIEW_TEXT, STR_VIEW_HEX, STR_INSTALL_ALL, STR_VIEW_IMAGE
     };
     enum { A_INSTALL, A_EXTRACT, A_COPY, A_MOVE, A_PASTE, A_RENAME, A_DELETE,
-           A_NEWDIR, A_TEXT, A_HEX, A_ALL };
-    int ids[11], count = 0;
-    const char *labels[11];
+           A_NEWDIR, A_TEXT, A_HEX, A_ALL, A_IMAGE };
+    int ids[12], count = 0;
+    const char *labels[12];
     const Entry *e = sel >= 0 && sel < b->count ? &b->entries[sel] : NULL;
     bool anyCia = false;
     for (int i = 0; i < b->count; i++)
@@ -326,6 +367,7 @@ static void actions(Browser *b, int sel)
 
     if (e && !e->dir && has_extension(e->name, ".cia")) ids[count++] = A_INSTALL;
     if (e && !e->dir && has_extension(e->name, ".zip")) ids[count++] = A_EXTRACT;
+    if (e && !e->dir && is_picture(e->name)) ids[count++] = A_IMAGE;
     if (e) { ids[count++] = A_COPY; ids[count++] = A_MOVE; }
     if (clipCount) ids[count++] = A_PASTE;
     if (e) { ids[count++] = A_RENAME; ids[count++] = A_DELETE; }
@@ -394,6 +436,9 @@ static void actions(Browser *b, int sel)
         else if (mkdir(to, 0777)) ui_error(name);
         break;
     }
+    case A_IMAGE:
+        view_picture(path, e->name);
+        return;
     case A_TEXT:
     case A_HEX:
         view_file(path, e->name, ids[choice] == A_HEX);
@@ -464,8 +509,9 @@ void screen_browser(const char *start)
 static void manager_top(void *ctx, int sel)
 {
     (void)ctx;
-    static const Icon icons[] = { ICON_SD, ICON_QR, ICON_GLOBE, ICON_RECEIVE, ICON_TITLES };
-    static const StringId names[] = { STR_SD_CARD, STR_SCAN_QR, STR_FROM_URL, STR_RECEIVE, STR_TITLES };
+    static const Icon icons[] = { ICON_SD, ICON_QR, ICON_GLOBE, ICON_RECEIVE, ICON_TITLES, ICON_UPDATE };
+    static const StringId names[] = { STR_SD_CARD, STR_SCAN_QR, STR_FROM_URL, STR_RECEIVE, STR_TITLES,
+                                      STR_PHONE };
     char line[96], size[24];
     ui_title(ICON_FOLDER, tr(STR_FILE_MANAGER));
     ui_panel(20, 62, 360, 140);
@@ -481,8 +527,9 @@ void screen_file_manager(void)
     int sel = 0;
     while (!g_quit) {
         UiGrid grid = { .choices = { { tr(STR_SD_CARD), ICON_SD }, { "QR", ICON_QR }, { "URL", ICON_GLOBE },
-                                     { "PC", ICON_RECEIVE }, { "Títulos", ICON_TITLES } },
-                        .count = 5, .sel = sel, .top = manager_top };
+                                     { "PC", ICON_RECEIVE }, { "Títulos", ICON_TITLES },
+                                     { tr(STR_PHONE_SHORT), ICON_UPDATE } },
+                        .count = 6, .sel = sel, .top = manager_top };
         if (i18n_get()) grid.choices[4].label = "Titles";
         int choice = ui_grid(&grid);
         if (choice < 0) return;
@@ -498,6 +545,7 @@ void screen_file_manager(void)
         }
         case 3: screen_receive(); break;
         case 4: screen_titles(); break;
+        case 5: screen_phone(); break;
         }
     }
 }

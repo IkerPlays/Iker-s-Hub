@@ -1,4 +1,5 @@
 #include "core/catalog_parse.h"
+#include "core/http.h"
 #include "core/util.h"
 #include "core/zip.h"
 
@@ -116,9 +117,23 @@ static void test_catalog_extras(void)
     assert(!strcmp(list[0].version, "v2") && list[0].cia.url[0] && !list[0].dsx.url[0]);
 }
 
+static void test_http(void)
+{
+    HttpRequest r;
+    assert(http_parse("PUT /upload?code=0042&name=..%2F..%2Fboot%20x.firm HTTP/1.1\r\ncontent-length: 12\r\n", &r));
+    assert(!strcmp(r.method, "PUT") && !strcmp(r.path, "/upload") && !strcmp(r.code, "0042"));
+    assert(!strcmp(r.name, "boot x.firm") && r.hasLength && r.length == 12);
+    assert(http_parse("GET / HTTP/1.1\r\nHost: a\r\n", &r) && !r.hasLength && !r.name[0]);
+    assert(http_parse("PUT /upload?name=.. HTTP/1.1\r\n", &r) && !r.name[0]);
+    assert(!http_parse("GET http://x HTTP/1.1", &r));
+    assert(!http_parse("hello", &r));
+    assert(!http_parse("PUT /upload HTTP/1.1\r\nContent-Length: -1\r\n", &r));
+}
+
 int main(void)
 {
     test_catalog_extras();
+    test_http();
     test_versions();
     test_urls();
     test_cia();

@@ -1,5 +1,5 @@
 CFLAGS := -g -Wall -Wextra -Werror -fsanitize=address,undefined -I../source -I../vendor/cjson
-SOURCES := test_core.c ../source/core/util.c ../source/core/zip.c ../source/core/catalog_parse.c
+SOURCES := test_core.c ../source/core/util.c ../source/core/zip.c ../source/core/catalog_parse.c ../source/core/http.c
 
 check: test_core
 	./test_core

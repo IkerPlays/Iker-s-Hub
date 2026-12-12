@@ -8,8 +8,10 @@
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG
+#define STBI_ONLY_BMP
 #define STBI_NO_STDIO
-#define STBI_MAX_DIMENSIONS 1024
+#define STBI_MAX_DIMENSIONS 8192
 #include "stb_image.h"
 
 #define CACHE_DIR APP_DIR "/cache"
@@ -84,12 +86,10 @@ static void load(Slot *slot)
     if (!cached) net_fetch_quiet(slot->url, (char **)&data, &size, &interrupted);
 
     int w = 0, h = 0, channels;
-    u8 *pixels = data && size <= FILE_MAX
+    /* a huge one is not even decoded */
+    u8 *pixels = data && size <= FILE_MAX && stbi_info_from_memory(data, (int)size, &w, &h, &channels) &&
+                         w >= 1 && h >= 1 && w <= 512 && h <= 256
         ? stbi_load_from_memory(data, (int)size, &w, &h, &channels, 4) : NULL;
-    if (pixels && (w > 512 || h > 256 || w < 1 || h < 1)) {
-        stbi_image_free(pixels);
-        pixels = NULL;
-    }
     if (pixels && !cached) write_cache(path, data, size);
     if (!pixels && cached) remove(path);
     free(data);
@@ -153,6 +153,59 @@ void images_stop(void)
         worker = NULL;
     }
     for (int i = 0; i < SLOTS; i++) release(&slots[i]);
+}
+
+static bool upload(Slot *slot);
+
+#define FILE_PICTURE_MAX (8 * 1024 * 1024)
+#define PIXELS_MAX (4 * 1000 * 1000) /* 16 MB once decoded */
+
+bool images_file(const char *path, C3D_Tex *tex, Tex3DS_SubTexture *sub, int *width, int *height)
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return false;
+    u8 *data = NULL, *pixels = NULL;
+    long n = 0;
+    if (!fseek(f, 0, SEEK_END) && (n = ftell(f)) > 0 && n <= FILE_PICTURE_MAX && !fseek(f, 0, SEEK_SET) &&
+        (data = malloc(n)) && fread(data, 1, n, f) != (size_t)n) {
+        free(data);
+        data = NULL;
+    }
+    fclose(f);
+    int w = 0, h = 0, channels;
+    if (data && stbi_info_from_memory(data, (int)n, &w, &h, &channels) && w > 0 && h > 0 &&
+        (int64_t)w * h <= PIXELS_MAX)
+        pixels = stbi_load_from_memory(data, (int)n, &w, &h, &channels, 4);
+    free(data);
+    if (!pixels) return false;
+    *width = w;
+    *height = h;
+
+    /* smaller, averaging whole blocks, until it fits the top screen */
+    int step = 1;
+    while (w / step > 400 || h / step > 240) step++;
+    int sw = w / step > 0 ? w / step : 1, sh = h / step > 0 ? h / step : 1;
+    if (step > 1)
+        for (int y = 0; y < sh; y++)
+            for (int x = 0; x < sw; x++) {
+                unsigned sum[4] = { 0 }, count = 0;
+                for (int dy = 0; dy < step && y * step + dy < h; dy++)
+                    for (int dx = 0; dx < step && x * step + dx < w; dx++, count++) {
+                        const u8 *p = pixels + ((size_t)(y * step + dy) * w + x * step + dx) * 4;
+                        for (int c = 0; c < 4; c++) sum[c] += p[c];
+                    }
+                /* it is written behind what is still to be read */
+                u8 *out = pixels + ((size_t)y * sw + x) * 4;
+                for (int c = 0; c < 4; c++) out[c] = (u8)(sum[c] / count);
+            }
+    Slot slot = { .pixels = pixels, .width = sw, .height = sh };
+    bool ok = upload(&slot);
+    stbi_image_free(pixels);
+    if (ok) {
+        *tex = slot.tex;
+        *sub = slot.sub;
+    }
+    return ok;
 }
 
 int images_clear_cache(void)

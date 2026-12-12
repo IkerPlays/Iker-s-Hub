@@ -59,6 +59,9 @@ se guarda en `sdmc:/3ds/IkersHub/catalog.json`.
 - Teclado (propio de la app): B borra, X espacio, Y mayúsculas, START acepta, SELECT cancela.
 - File Manager: X marca, Y abre las acciones, B sube de carpeta, START sale.
 - Recibir desde el PC: `sendurls.py` / `servefiles.py` de FBI, puerto 5000.
+- Enviar desde el móvil: File Manager → Móvil, abre en el navegador la dirección que sale y escribe el
+  código. Los archivos van a `SD:/3ds/IkersHub/received/` (puerto 8000).
+- Imágenes PNG, JPG y BMP: Y → Ver imagen.
 
 ## Descargas
 
@@ -101,8 +104,6 @@ administración está en español.
 
 En *File Manager > Títulos*: copiar, restaurar y borrar copias. Se guardan en
 `sdmc:/3ds/IkersHub/saves/`. Antes de restaurar se copia la partida actual.
-Los datos extra (*extdata*) no se incluyen.
-
 Los **datos extra** (donde guardan muchos juegos) se copian aparte, en
 `SD:/3ds/IkersHub/extdata/`. No tienen «deshacer» del sistema: antes de restaurar se copian los
 actuales y, si algo falla, se vuelven a poner. Cierra el juego antes.
