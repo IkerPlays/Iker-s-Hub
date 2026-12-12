@@ -35,7 +35,8 @@ export default async (request) => {
   return json(body, 200, {
     ETag: tag,
     "Cache-Control": "public, max-age=0, must-revalidate",
-    "Netlify-CDN-Cache-Control": "public, max-age=10, stale-while-revalidate=30, durable",
+    // no stale-while-revalidate: with it every check ran the function
+    "Netlify-CDN-Cache-Control": "public, max-age=10, durable",
   });
 };
 
