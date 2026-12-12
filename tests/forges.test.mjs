@@ -36,7 +36,8 @@ test("each forge is asked its own way, and only GitHub sees the token", async ()
   };
   const gitea = { tag_name: "v3", assets: [{ name: "a.3dsx", browser_download_url: "https://codeberg.org/a.3dsx", size: 9 }] };
   const fetch = async (url, options) => {
-    seen.push([url, options.headers.Authorization || ""]);
+    if (options.method !== "HEAD") seen.push([url, options.headers.Authorization || ""]);
+    else assert.equal(options.headers.Authorization, undefined);
     return Response.json(url.includes("gitlab") ? gitlab : gitea);
   };
   const row = (id, github_repo) => ({ id, type: "game", name: id, author: "a", github_repo, version: "" });

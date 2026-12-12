@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { normalizeRelease } from "../web/forges.js";
 import { chooseMedia, funding, readmeImages } from "../web/media.js";
 import { projectDetails } from "../netlify/lib/project.mjs";
-import { buildCatalog, giveSlugs, slugify } from "../netlify/lib/catalog.mjs";
+import { buildCatalog, latestRelease, slugify } from "../netlify/lib/catalog.mjs";
 
 const BASE = "https://raw.githubusercontent.com/a/b/main/";
 
@@ -62,4 +63,45 @@ test("every entry gets its own address and one is the weekly pick", async () => 
   ], { fetch: async () => assert.fail("nothing to ask") });
   assert.deepEqual(items.map((i) => [i.slug, i.featured]), [["juego-bbbb", true], ["juego", false]]);
   assert.equal(items[1].likes, 4);
+});
+
+test("files attached to a GitLab release text are found and measured", async () => {
+  const hex = "0123456789abcdef0123456789abcdef";
+  const release = {
+    tag_name: "v1", released_at: "2026-12-01T00:00:00Z",
+    description: `Descarga [aquí](/uploads/${hex}/mi%20juego.cia)\nhttps://gitlab.com/g/j/uploads/${hex}/b.3dsx\n` +
+      `[fuera](https://malo.test/uploads/${hex}/c.cia) /uploads/${hex}/notas.txt`,
+    assets: { links: [] },
+  };
+  const heads = [];
+  const fetch = async (url, options) => {
+    if (options.method === "HEAD") {
+      heads.push(url);
+      return new Response(null, { headers: { "content-length": "1234", "content-type": "application/octet-stream" } });
+    }
+    return Response.json(release);
+  };
+  const [item] = await buildCatalog([{ id: "1", type: "game", name: "j", author: "a", github_repo: "gitlab.com/g/j" }],
+    { fetch, media: false });
+  assert.deepEqual(item.downloads, [
+    { format: "cia", url: `https://gitlab.com/g/j/uploads/${hex}/mi%20juego.cia`, size: 1234 },
+    { format: "3dsx", url: `https://gitlab.com/g/j/uploads/${hex}/b.3dsx`, size: 1234 },
+  ]);
+  assert.equal(heads.length, 2);
+  assert.match(normalizeRelease("gitlab.com/g/j", release).body, /\]\(https:\/\/gitlab\.com\/g\/j\/uploads\//);
+});
+
+test("an unchanged GitHub release is not read again", async () => {
+  const asked = [];
+  const fetch = async (url, options) => {
+    asked.push(options.headers["If-None-Match"] || "");
+    return asked.length === 1
+      ? Response.json({ tag_name: "v9", assets: [] }, { headers: { etag: '"x"' } })
+      : new Response(null, { status: 304 });
+  };
+  const first = await latestRelease("a/etag", { fetch, token: "t", now: 0 });
+  const second = await latestRelease("a/etag", { fetch, token: "t", now: 200_000 });
+  assert.equal(second.tag_name, "v9");
+  assert.equal(second, first);
+  assert.deepEqual(asked, ["", '"x"']);
 });

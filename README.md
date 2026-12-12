@@ -46,9 +46,10 @@ Las consolas solo reciben devbuilds con *Ajustes > Recibir devbuilds*.
 
 ## Catálogo
 
-Mientras estás en los menús, la app lo pide cada 5 segundos en segundo plano (se para mientras
-descargas). Si no ha cambiado no se vuelve a bajar. El servidor lo guarda 10 segundos, así que un
-cambio tarda unos segundos en verse; un release nuevo puede tardar hasta 10 minutos. La última copia
+Mientras estás en los menús, la app lo pide en segundo plano: cada 5 segundos si estás tocando algo
+y cada 45 si llevas un minuto parado (se para mientras descargas). Si no ha cambiado no se vuelve a
+bajar. El servidor lo guarda 10 segundos, así que un cambio tarda unos segundos en verse; un release
+nuevo tarda 1 o 2 minutos (10 si Netlify no tiene `GITHUB_TOKEN`). La última copia
 se guarda en `sdmc:/3ds/IkersHub/catalog.json`.
 
 ## Controles
@@ -67,8 +68,8 @@ siguen por donde iban. Si ya tienes el juego, se sobrescribe.
 ## Repositorios
 
 Valen GitHub (`usuario/repo` o enlace), GitLab, Codeberg y Gitea (enlace). La versión, las
-descargas y las novedades salen del último release. En GitLab, los `.cia` y `.3dsx` tienen que
-estar como enlaces del release (*Release assets*).
+descargas y las novedades salen del último release. En GitLab, los `.cia` y `.3dsx` pueden
+estar como enlaces del release (*Release assets*) o adjuntos en su descripción.
 
 ## Iconos, capturas y novedades
 

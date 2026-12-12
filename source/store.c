@@ -16,7 +16,11 @@ static bool loaded;
 
 #define CACHE_PATH APP_DIR "/catalog.json"
 #define STACK_SIZE (128 * 1024)
-#define PERIOD_MS 5000 /* how often the server is asked, while in the menus */
+/* How often the server is asked, while in the menus: often while the console is
+   being used, rarely once it has been left alone. */
+#define PERIOD_MS 5000
+#define IDLE_PERIOD_MS 45000
+#define IDLE_AFTER_MS 60000 /* without a button or a touch */
 #define TAG_SIZE 96
 
 /* The thread only downloads. Everything else happens on the main thread, at
@@ -36,7 +40,8 @@ static bool wanted;    /* a refresh was asked for: it does not wait for download
 static bool fresh;     /* a different catalog is waiting to be applied */
 static bool announce;  /* show the update pop-up when the server answers */
 static bool arrived;   /* it answered and the pop-up is still to be shown */
-static u64 nextAt;
+static u64 nextAt;    /* the soonest the next check can be */
+static u64 lastInput;
 static aptHookCookie hook;
 
 static void catalog_url(char *url, size_t size)
@@ -102,11 +107,13 @@ static void remember_tag(void)
    catalog, so it is safe from any screen's idle check. */
 static void tick(void)
 {
+    u64 now = osGetTime();
+    if (hidKeysDown() | hidKeysHeld()) lastInput = now;
     if (finished()) {
         threadJoin(worker, U64_MAX);
         threadFree(worker);
         worker = NULL;
-        nextAt = osGetTime() + PERIOD_MS;
+        nextAt = now + PERIOD_MS;
         char url[sizeof(workerUrl)];
         catalog_url(url, sizeof(url));
         if (strcmp(url, workerUrl)) {
@@ -128,7 +135,8 @@ static void tick(void)
         workerJson = NULL;
     }
     /* the periodic check does not interrupt a download that is going on */
-    if (!worker && !fresh && osGetTime() >= nextAt && (wanted || !queue_busy())) start_worker();
+    u64 wait = wanted || now - lastInput < IDLE_AFTER_MS ? 0 : IDLE_PERIOD_MS - PERIOD_MS;
+    if (!worker && !fresh && now >= nextAt + wait && (wanted || !queue_busy())) start_worker();
 }
 
 /* For the points where no screen holds a pointer into the catalog. */
@@ -177,6 +185,7 @@ void store_start(void)
     char *saved = read_file_text(CACHE_PATH, 4 * 1024 * 1024);
     if (saved) use_json(saved);
     aptHook(&hook, on_apt, NULL);
+    lastInput = osGetTime();
     store_refresh(g_config.checkOnStart);
 }
 

@@ -68,17 +68,44 @@ function fileName(link, url) {
   }
 }
 
+// A file dropped into the text of a GitLab release is stored as an "upload",
+// written as a path inside the project.
+const UPLOAD = /(\]\(\s*<?|^|\s)((?:https:\/\/[^\s()<>]+)?(?:\/-\/project\/\d+)?\/uploads\/[0-9a-f]{32}\/[^\s()<>]+)/gim;
+
+function uploads(repo, text) {
+  const { host, path } = parseRepo(repo);
+  const files = [];
+  const body = String(text || "").replace(UPLOAD, (match, before, target) => {
+    let url = target;
+    if (target.startsWith("/-/")) url = `https://${host}${target}`;
+    else if (target.startsWith("/")) url = `https://${host}/${path}${target}`;
+    else if (!target.startsWith(`https://${host}/`)) return match;
+    let name = url.split("/").pop();
+    try {
+      name = decodeURIComponent(name);
+    } catch {
+      // a name with a stray %
+    }
+    if (WANTED.test(name)) files.push({ name, browser_download_url: url, size: 0 });
+    return before + url;
+  });
+  return { body, files };
+}
+
 // Every forge's release in the shape GitHub uses. Gitea and Codeberg already do.
 export function normalizeRelease(repo, release) {
   if (!release || parseRepo(repo).kind !== "gitlab") return release;
+  const { body, files } = uploads(repo, release.description);
+  const links = (release.assets?.links || []).map((link) => {
+    const url = link.url || link.direct_asset_url || "";
+    return { name: fileName(link, url), browser_download_url: url, size: 0 };
+  });
+  const listed = new Set(links.map((asset) => asset.browser_download_url));
   return {
     tag_name: release.tag_name || "",
-    body: release.description || "",
+    body,
     published_at: release.released_at || "",
-    assets: (release.assets?.links || []).map((link) => {
-      const url = link.url || link.direct_asset_url || "";
-      return { name: fileName(link, url), browser_download_url: url, size: 0 };
-    }),
+    assets: [...links, ...files.filter((file) => !listed.has(file.browser_download_url) && listed.add(file.browser_download_url))],
   };
 }
 

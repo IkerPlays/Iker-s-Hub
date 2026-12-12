@@ -28,6 +28,35 @@ async function getText(url, { fetch }) {
   }
 }
 
+const sizes = new Map(); // url -> bytes; an uploaded file never changes
+
+// GitLab does not say how big its files are: each one is asked. Only files of
+// the forge itself, never an address somebody typed.
+export async function addSizes(repo, release, { fetch }) {
+  const { kind, host } = parseRepo(repo);
+  if (kind !== "gitlab" || !release) return release;
+  const unknown = (release.assets || [])
+    .filter((a) => !a.size && /\.(cia|3dsx)$/i.test(a.name) && String(a.browser_download_url).startsWith(`https://${host}/`))
+    .slice(0, 6);
+  await Promise.all(unknown.map(async (asset) => {
+    const url = asset.browser_download_url;
+    if (!sizes.has(url)) {
+      try {
+        const response = await fetch(url, { method: "HEAD", headers: { "User-Agent": "IkersHub" }, signal: AbortSignal.timeout(4000) });
+        const bytes = Number(response.headers.get("content-length"));
+        // a page asking to sign in also has a length
+        if (!response.ok || /text\/html/.test(response.headers.get("content-type") || "") || !(bytes > 0)) return;
+        if (sizes.size > 2000) sizes.clear();
+        sizes.set(url, bytes);
+      } catch {
+        return;
+      }
+    }
+    asset.size = sizes.get(url);
+  }));
+  return release;
+}
+
 // Every file's path, and the branch the raw links have to use.
 export async function fileList(repo, options, branch = "") {
   const { kind } = parseRepo(repo);
@@ -76,8 +105,7 @@ function about(repo, data) {
   };
 }
 
-function release(repo, raw) {
-  const r = normalizeRelease(repo, raw);
+function release(raw, r) {
   return {
     tag: r.tag_name || "",
     name: r.name || raw.name || r.tag_name || "",
@@ -111,9 +139,15 @@ export async function projectDetails(repo, options) {
     readme ? getText(base + readme, options) : "",
     fundingPath ? getText(base + fundingPath, options) : "",
   ]);
+  const published = await Promise.all((releases || [])
+    .filter((r) => !r.draft && !r.upcoming_release)
+    .map(async (raw, i) => {
+      const normal = normalizeRelease(repo, raw);
+      return release(raw, i < 5 ? await addSizes(repo, normal, options) : normal);
+    }));
   return {
     ...info,
-    releases: (releases || []).filter((r) => !r.draft && !r.upcoming_release).map((r) => release(repo, r)),
+    releases: published,
     readme: markdown,
     rawBase: base,
     fileBase: fileBase(kind, host, path, files.branch),

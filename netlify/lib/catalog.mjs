@@ -1,7 +1,7 @@
 // Turns database rows into the catalog the 3DS reads, taking version and
 // downloads from each project's latest release (GitHub, GitLab, Codeberg, Gitea).
 import { PICTURE_URL, normalizeRelease, parseRepo, releaseApi } from "../../web/forges.js";
-import { headersFor, repoMedia } from "./project.mjs";
+import { addSizes, headersFor, repoMedia } from "./project.mjs";
 
 // with a token GitHub allows enough questions to notice a release in a minute or two
 const CACHE_MS = 90 * 1000;
@@ -47,14 +47,18 @@ export async function latestRelease(repo, { fetch, token, now = Date.now() }) {
   const keep = token || parseRepo(repo).kind !== "github" ? CACHE_MS : CACHE_ANONYMOUS_MS;
   if (cached && now - cached.at < keep) return cached.value;
   try {
-    const response = await fetch(releaseApi(repo), {
-      headers: headersFor(repo, token),
-      signal: AbortSignal.timeout(5000),
-    });
+    const headers = headersFor(repo, token);
+    // "has it changed?" costs GitHub's allowance nothing when the answer is no
+    if (cached?.etag) headers["If-None-Match"] = cached.etag;
+    const response = await fetch(releaseApi(repo), { headers, signal: AbortSignal.timeout(5000) });
+    if (response.status === 304 && cached) {
+      cached.at = now;
+      return cached.value;
+    }
     let value = null; // 404: the repository has no release yet
-    if (response.ok) value = normalizeRelease(repo, await response.json());
+    if (response.ok) value = await addSizes(repo, normalizeRelease(repo, await response.json()), { fetch });
     else if (response.status !== 404) throw new Error(`${parseRepo(repo).name} ${response.status}`);
-    releases.set(repo, { at: now, value });
+    releases.set(repo, { at: now, value, etag: response.headers?.get("etag") || "" });
     return value;
   } catch {
     return cached ? cached.value : null;
