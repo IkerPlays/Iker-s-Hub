@@ -103,6 +103,10 @@ En *File Manager > Títulos*: copiar, restaurar y borrar copias. Se guardan en
 `sdmc:/3ds/IkersHub/saves/`. Antes de restaurar se copia la partida actual.
 Los datos extra (*extdata*) no se incluyen.
 
+Los **datos extra** (donde guardan muchos juegos) se copian aparte, en
+`SD:/3ds/IkersHub/extdata/`. No tienen «deshacer» del sistema: antes de restaurar se copian los
+actuales y, si algo falla, se vuelven a poner. Cierra el juego antes.
+
 ## Actualizar la base de datos
 
 Cuando cambie `supabase/schema.sql`, vuelve a ejecutarlo entero en el *SQL Editor*. No borra datos.

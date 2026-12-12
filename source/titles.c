@@ -142,12 +142,15 @@ void screen_titles(void)
         if (key != KEY_A || !titles.count) continue;
 
         const Title *title = &titles.items[sel];
-        const char *options[5];
-        int ids[5], count = 0;
+        const char *options[8];
+        int ids[8], count = 0;
         if (!envIsHomebrew()) { ids[count] = 0; options[count++] = tr(STR_OPEN_APP); }
         ids[count] = 2; options[count++] = tr(STR_BACKUP_SAVE);
         ids[count] = 3; options[count++] = tr(STR_RESTORE_SAVE);
         ids[count] = 4; options[count++] = tr(STR_DELETE_BACKUP);
+        ids[count] = 5; options[count++] = tr(STR_BACKUP_EXTRA);
+        ids[count] = 6; options[count++] = tr(STR_RESTORE_EXTRA);
+        ids[count] = 7; options[count++] = tr(STR_DELETE_EXTRA);
         if (!is_own_title(title->id)) { ids[count] = 1; options[count++] = tr(STR_UNINSTALL); }
         int choice = ui_menu(title->name, options, count);
         if (choice < 0) continue;
@@ -157,6 +160,12 @@ void screen_titles(void)
             save_restore(title->id, title->name);
         } else if (ids[choice] == 4) {
             save_delete_backup(title->id, title->name);
+        } else if (ids[choice] == 5) {
+            extdata_backup(title->id, title->name);
+        } else if (ids[choice] == 6) {
+            extdata_restore(title->id, title->name);
+        } else if (ids[choice] == 7) {
+            extdata_delete_backup(title->id, title->name);
         } else if (ids[choice] == 0) {
             aptSetChainloader(title->id, MEDIATYPE_SD);
             g_quit = true;
