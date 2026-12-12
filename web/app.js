@@ -82,7 +82,7 @@ async function loadCatalog() {
   }
 }
 
-/* ---- accounts, uploads and review ---- */
+/* ---- accounts, proposals and review ---- */
 
 let db = null;
 let user = null;
@@ -90,6 +90,8 @@ let isAdmin = false;
 let editing = null;
 const form = $("#item-form");
 const STATUS = { pending: "Pendiente", approved: "Publicado", rejected: "Rechazado" };
+const REPOSITORY = "https://github.com/IkerPlays/Iker-s-Hub";
+const FIELDS = ["type", "name", "author", "description", "github_repo", "cia_url", "dsx_url", "version"];
 
 async function run(query) {
   const { data, error } = await query;
@@ -100,61 +102,126 @@ async function run(query) {
   return data ?? true;
 }
 
+async function api(path, body) {
+  const { data } = await db.auth.getSession();
+  const response = await fetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${data.session?.access_token}` },
+    body: JSON.stringify(body),
+  });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    notice(result.error || `Error ${response.status}`);
+    return null;
+  }
+  return result;
+}
+
+const formTitle = () => (isAdmin ? "Publicar un juego o app" : "Proponer un juego o app");
+
 function resetForm() {
   editing = null;
   form.reset();
   $("#cancel-edit").hidden = true;
-  $("#form-title").textContent = "Subir un juego o app";
+  $("#form-title").textContent = formTitle();
+  $("#send").textContent = isAdmin ? "Publicar" : "Enviar propuesta";
 }
 $("#cancel-edit").addEventListener("click", resetForm);
 
 function edit(row) {
   show("submit");
   editing = row.id;
-  for (const name of ["type", "name", "author", "description", "github_repo", "cia_url", "dsx_url", "version"]) {
-    form.elements[name].value = row[name] ?? "";
-  }
+  for (const name of FIELDS) form.elements[name].value = row[name] ?? "";
   form.elements.official.checked = row.official;
   $("#cancel-edit").hidden = false;
   $("#form-title").textContent = `Editar: ${row.name}`;
+  $("#send").textContent = "Guardar";
   form.scrollIntoView();
 }
 
-function entry(row, admin) {
+function describe(row, ...extra) {
+  const source = row.github_repo || row.cia_url || row.dsx_url;
+  const line = [STATUS[row.status], row.type === "game" ? "Juego" : "App", row.author].join(" · ");
+  return el("li", {},
+    el("strong", { textContent: row.name }),
+    el("div", { className: "meta", textContent: line }),
+    el("div", { className: "meta", textContent: source }),
+    ...extra);
+}
+
+const issueLink = (row) =>
+  row.issue_number &&
+  el("a", { href: `${REPOSITORY}/issues/${row.issue_number}`, textContent: `Issue #${row.issue_number}`, rel: "noopener" });
+
+function proposal(row) {
+  const actions = el("div", { className: "row" });
+  const review = (label, accept) =>
+    actions.append(el("button", {
+      textContent: label,
+      onclick: async (event) => {
+        event.target.disabled = true;
+        const result = await api("/api/review", { id: row.id, accept });
+        if (!result) return void (event.target.disabled = false);
+        await refresh();
+        notice(result.issueClosed ? "Hecho." : "Hecho, pero no se pudo cerrar el issue.");
+      },
+    }));
+  review("Aceptar", true);
+  review("Rechazar", false);
+  const links = [row.github_repo && `https://github.com/${row.github_repo}`, row.cia_url, row.dsx_url].filter(Boolean);
+  return describe(row,
+    el("p", { textContent: row.description }),
+    ...links.map((href) => el("div", {}, el("a", { href, textContent: href, rel: "noopener noreferrer", target: "_blank" }))),
+    issueLink(row),
+    actions);
+}
+
+function published(row) {
   const actions = el("div", { className: "row" });
   const action = (label, handler) => actions.append(el("button", { textContent: label, onclick: handler }));
   const update = async (changes) => {
     if (await run(db.from("items").update(changes).eq("id", row.id))) await refresh();
   };
-  if (admin) {
-    if (row.status !== "approved") action("Aprobar", () => update({ status: "approved" }));
-    if (row.status !== "rejected") action("Rechazar", () => update({ status: "rejected" }));
-    action(row.official ? "Quitar de Iker's" : "Poner en Iker's", () => update({ official: !row.official }));
-  }
+  // entries left pending by the previous version of the web
+  if (row.status !== "approved") action("Publicar", () => update({ status: "approved" }));
+  else action("Ocultar", () => update({ status: "rejected" }));
+  action(row.official ? "Quitar de Iker's" : "Poner en Iker's", () => update({ official: !row.official }));
   action("Editar", () => edit(row));
   action("Borrar", async () => {
     if (!confirm(`¿Borrar ${row.name}?`)) return;
     if (await run(db.from("items").delete().eq("id", row.id))) await refresh();
   });
-  const source = row.github_repo || row.cia_url || row.dsx_url;
-  return el("li", {},
-    el("strong", { textContent: row.name }),
-    el("div", { className: "meta", textContent: `${STATUS[row.status]} · ${row.type === "game" ? "Juego" : "App"} · ${row.author}` }),
-    el("div", { className: "meta", textContent: source }),
-    actions);
+  return describe(row, actions);
 }
+
+function showPending(count) {
+  $("#admin-tab").textContent = count ? `Admin (${count})` : "Admin";
+  const banner = $("#pending-banner");
+  banner.textContent = count === 1 ? "Hay 1 propuesta por revisar" : `Hay ${count} propuestas por revisar`;
+  banner.hidden = !count;
+}
+$("#pending-banner").addEventListener("click", () => show("admin"));
 
 async function refresh() {
   await loadCatalog();
   if (!db || !user) return;
-  const rows = await run(db.from("items").select("*").order("created_at", { ascending: false }).limit(500));
+  const rows = await run(db.from("submissions").select("*").order("created_at", { ascending: false }).limit(500));
   if (!rows) return;
-  $("#mine").replaceChildren(...rows.filter((r) => r.owner === user.id).map((r) => entry(r, false)));
-  if (isAdmin) {
-    const waiting = (r) => (r.status === "pending" ? 0 : 1);
-    $("#all").replaceChildren(...[...rows].sort((a, b) => waiting(a) - waiting(b)).map((r) => entry(r, true)));
-  }
+  $("#mine").replaceChildren(...rows.filter((r) => r.user_id === user.id).map((r) => describe(r, issueLink(r))));
+  if (!isAdmin) return;
+  const pending = rows.filter((r) => r.status === "pending");
+  showPending(pending.length);
+  $("#pending").replaceChildren(...(pending.length ? pending.map(proposal) : [el("li", { textContent: "Nada pendiente." })]));
+  const items = await run(db.from("items").select("*").order("created_at", { ascending: false }).limit(500));
+  if (items) $("#all").replaceChildren(...items.map(published));
 }
+
+// the notice for admins also appears while the page stays open
+setInterval(async () => {
+  if (!isAdmin || document.hidden) return;
+  const { count } = await db.from("submissions").select("id", { count: "exact", head: true }).eq("status", "pending");
+  if (typeof count === "number") showPending(count);
+}, 60000);
 
 async function setUser(next) {
   user = next;
@@ -164,14 +231,19 @@ async function setUser(next) {
   $("#who").textContent = user ? `${user.email}${isAdmin ? " (admin)" : ""}` : "";
   $("#account-tab").textContent = user ? "Cuenta" : "Entrar";
   $("#admin-tab").hidden = !isAdmin;
+  $("#submit-tab").textContent = isAdmin ? "Publicar" : "Proponer";
   $("#official-row").hidden = !isAdmin;
+  $("#public-note").hidden = isAdmin;
   form.hidden = !user;
-  $("#mine-title").hidden = !user;
+  $("#mine-title").hidden = !user || isAdmin;
+  $("#mine").hidden = isAdmin;
   $("#login-first").hidden = Boolean(user);
+  resetForm();
+  if (!isAdmin) showPending(0);
   if (!user) {
     $("#mine").replaceChildren();
+    $("#pending").replaceChildren();
     $("#all").replaceChildren();
-    resetForm();
   }
   await refresh();
 }
@@ -179,27 +251,26 @@ async function setUser(next) {
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
   const data = new FormData(form);
-  const text = (name) => String(data.get(name) || "").trim();
-  const row = {
-    type: text("type"),
-    name: text("name"),
-    author: text("author"),
-    description: text("description"),
-    github_repo: text("github_repo").replace(/^https:\/\/github\.com\//i, "").replace(/(\.git)?\/*$/, "") || null,
-    cia_url: text("cia_url") || null,
-    dsx_url: text("dsx_url") || null,
-    version: text("version"),
-  };
+  const row = Object.fromEntries(FIELDS.map((name) => [name, String(data.get(name) || "").trim()]));
+  row.github_repo = row.github_repo.replace(/^https:\/\/github\.com\//i, "").replace(/(\.git)?\/*$/, "");
+  if (!row.github_repo && !row.cia_url && !row.dsx_url) return notice("Pon un repositorio de GitHub o un enlace.");
+  const button = $("#send");
+  button.disabled = true;
+  let message = null;
   if (isAdmin) {
+    for (const name of ["github_repo", "cia_url", "dsx_url"]) row[name] ||= null;
     row.official = data.get("official") === "on";
     if (!editing) row.status = "approved";
+    const query = editing ? db.from("items").update(row).eq("id", editing) : db.from("items").insert(row);
+    if (await run(query)) message = "Guardado.";
+  } else if (await api("/api/submit", row)) {
+    message = "Enviado. Se publicará cuando un admin lo acepte.";
   }
-  if (!row.github_repo && !row.cia_url && !row.dsx_url) return notice("Pon un repositorio de GitHub o un enlace.");
-  const query = editing ? db.from("items").update(row).eq("id", editing) : db.from("items").insert(row);
-  if (!(await run(query))) return;
+  button.disabled = false;
+  if (!message) return;
   resetForm();
   await refresh();
-  notice(isAdmin ? "Guardado." : "Enviado. Aparecerá cuando se revise.");
+  notice(message);
 });
 
 $("#auth-form").addEventListener("submit", async (event) => {

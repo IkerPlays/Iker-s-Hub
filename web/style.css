@@ -24,3 +24,6 @@ label.check { display: flex; align-items: center; gap: 8px; }
 #notice { background: var(--panel); border-left: 4px solid var(--accent); padding: 10px 14px; }
 dialog { background: #fff; color: #111; border: 0; border-radius: 12px; text-align: center; }
 dialog img { width: 260px; height: 260px; image-rendering: pixelated; }
+#pending-banner { width: 100%; margin-bottom: 12px; background: #b96d14; border-color: #b96d14; }
+.list a { color: var(--accent); }
+button:disabled { opacity: .5; cursor: default; }

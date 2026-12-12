@@ -13,13 +13,21 @@ Descarga del [último release](https://github.com/IkerPlays/Iker-s-Hub/releases/
 2. **Netlify**: conecta este repositorio a un sitio. `netlify.toml` ya lo configura todo.
 3. En Netlify, *Environment variables*:
    - `SUPABASE_URL`: la URL del proyecto.
-   - `SUPABASE_PUBLISHABLE_KEY`: la clave publishable (`sb_publishable_...`). **Nunca** la secret (`sb_secret_...`) ni la service_role: la web la rechaza.
-   - `GITHUB_TOKEN` (recomendado): token sin permisos especiales; sin él GitHub limita las consultas de versiones.
+   - `SUPABASE_PUBLISHABLE_KEY`: la clave publishable (`sb_publishable_...`). Es la única que llega al navegador.
+   - `SUPABASE_SECRET_KEY`: la clave secret (`sb_secret_...`). Solo la usa el servidor para guardar propuestas.
+   - `GITHUB_TOKEN`: token *fine-grained* de este repositorio con **Issues: Read and write**.
 4. Vuelve a desplegar.
-5. En Supabase, *Authentication > URL Configuration*, pon como *Site URL* la dirección de Netlify.
-6. Crea tu cuenta en la web y hazte admin con el `insert` del final de `schema.sql`.
+5. En GitHub, *Settings > Secrets and variables > Actions*: `SUPABASE_URL` y `SUPABASE_SECRET_KEY`.
+6. En Supabase, *Authentication > URL Configuration*, pon como *Site URL* la dirección de Netlify.
+7. Crea tu cuenta en la web y hazte admin con el `insert` del final de `schema.sql`.
 
 La app usa la dirección de `config/web_url.txt`. Si tu web tiene otra, cámbiala ahí (o en *Ajustes > Servidor*).
+
+## Propuestas
+
+Solo los admins publican. Un usuario envía una propuesta en la web, se abre un issue
+con la etiqueta `propuesta` y los admins ven un aviso. Se acepta desde la web o poniendo
+en el issue la etiqueta `aceptado` (`rechazado` para descartarla).
 
 ## Publicar versiones
 

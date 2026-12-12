@@ -11,7 +11,7 @@
     <h1>Iker's Hub <small>juegos y apps para 3DS</small></h1>
     <nav>
       <button data-view="store" class="active">Catálogo</button>
-      <button data-view="submit">Subir</button>
+      <button data-view="submit" id="submit-tab">Proponer</button>
       <button data-view="admin" id="admin-tab" hidden>Admin</button>
       <button data-view="account" id="account-tab">Entrar</button>
     </nav>
@@ -19,6 +19,7 @@
 
   <main>
     <p id="notice" role="status" hidden></p>
+    <button id="pending-banner" hidden></button>
 
     <section id="store">
       <div class="filters">
@@ -36,8 +37,9 @@
     </section>
 
     <section id="submit" hidden>
-      <h2 id="form-title">Subir un juego o app</h2>
-      <p id="login-first">Entra con tu cuenta para subir algo.</p>
+      <h2 id="form-title">Proponer un juego o app</h2>
+      <p id="login-first">Entra con tu cuenta para proponer algo.</p>
+      <p class="hint" id="public-note">Un admin lo revisa antes de publicarlo. La propuesta (nombre, autor, descripción y enlaces) se guarda en un issue público de GitHub.</p>
       <form id="item-form" hidden>
         <label>Tipo
           <select name="type">
@@ -57,16 +59,18 @@
         <label>Versión (si no hay repositorio) <input name="version" maxlength="40" placeholder="1.0"></label>
         <label class="check" id="official-row" hidden><input name="official" type="checkbox"> Mostrar en Iker's</label>
         <div class="row">
-          <button type="submit">Enviar</button>
+          <button type="submit" id="send">Enviar propuesta</button>
           <button type="button" id="cancel-edit" hidden>Cancelar</button>
         </div>
       </form>
-      <h3 id="mine-title" hidden>Mis envíos</h3>
+      <h3 id="mine-title" hidden>Mis propuestas</h3>
       <ul id="mine" class="list"></ul>
     </section>
 
     <section id="admin" hidden>
-      <h2>Revisión</h2>
+      <h2>Propuestas pendientes</h2>
+      <ul id="pending" class="list"></ul>
+      <h2>Catálogo</h2>
       <ul id="all" class="list"></ul>
     </section>
 

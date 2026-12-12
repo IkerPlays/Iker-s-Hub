@@ -12,3 +12,13 @@ export function publicKey(env) {
   }
   return "";
 }
+
+// Server only: it skips the database rules and must never reach a browser.
+export function secretKey(env) {
+  return (env.SUPABASE_SECRET_KEY || "").trim();
+}
+
+export function keyHeaders(key) {
+  // the old JWT keys also have to be sent as the bearer token
+  return key.startsWith("eyJ") ? { apikey: key, Authorization: `Bearer ${key}` } : { apikey: key };
+}

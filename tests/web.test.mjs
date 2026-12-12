@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { buildCatalog } from "../netlify/lib/catalog.mjs";
 import { publicKey } from "../netlify/lib/keys.mjs";
+import { cleanSubmission, issueFor } from "../netlify/lib/submissions.mjs";
 
 const row = (extra) => ({
   id: "1", type: "game", name: "Juego", author: "Iker", description: "", official: true,
@@ -45,4 +46,25 @@ test("only a public Supabase key is ever handed out", () => {
   assert.equal(publicKey({ SUPABASE_PUBLISHABLE_KEY: "sb_secret_abc" }), "");
   assert.equal(publicKey({ SUPABASE_ANON_KEY: jwt("service_role") }), "");
   assert.equal(publicKey({}), "");
+});
+
+test("proposals are checked before they are saved", () => {
+  const good = { type: "game", name: " Mi juego ", author: "Ana", github_repo: "https://github.com/ana/juego.git" };
+  const { row } = cleanSubmission(good);
+  assert.equal(row.name, "Mi juego");
+  assert.equal(row.github_repo, "ana/juego");
+  assert.equal(row.cia_url, null);
+  assert.ok(cleanSubmission({ ...good, github_repo: "" }).error);
+  assert.ok(cleanSubmission({ ...good, type: "virus" }).error);
+  assert.ok(cleanSubmission({ ...good, cia_url: "http://x/a.cia" }).error);
+  assert.ok(cleanSubmission({ ...good, name: "x".repeat(61) }).error);
+  assert.ok(cleanSubmission(null).error);
+  // nothing else from the request is kept
+  assert.equal(cleanSubmission({ ...good, status: "approved", user_id: "x" }).row.status, undefined);
+});
+
+test("issue text cannot mention people or leave its block", () => {
+  const issue = issueFor({ type: "app", name: "@alguien", author: "a", description: "``` @otro", cia_url: "https://x/a.cia" });
+  assert.ok(!/@[a-z]/.test(issue.title + issue.body));
+  assert.equal(issue.body.split("```").length, 3);
 });
