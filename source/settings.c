@@ -81,6 +81,7 @@ void screen_settings(void)
             }
             snprintf(g_config.server, sizeof(g_config.server), "%s", url);
             config_save();
+            store_refresh(false);
             break;
         }
         case SET_UPDATE:

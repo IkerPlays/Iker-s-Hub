@@ -75,7 +75,10 @@ typedef struct UiList {
     Icon (*icon)(void *ctx, int i);
     void (*top)(void *ctx, int sel);
     const char *action; /* right tab label, pressed as Y */
+    bool (*idle)(void *ctx); /* true = return UI_IDLE */
 } UiList;
+
+#define UI_IDLE 0xffffffffu
 
 /* Runs until a button other than movement is pressed and returns it
    (KEY_A, KEY_B, KEY_X, KEY_Y, KEY_SELECT or KEY_START). 0 = quit. */
@@ -93,7 +96,10 @@ typedef struct {
     const char *exitLabel; /* bottom bar; NULL = "back" tab */
     void *ctx;
     void (*top)(void *ctx, int sel);
+    bool (*idle)(void *ctx); /* true = return UI_GRID_IDLE */
 } UiGrid;
+
+#define UI_GRID_IDLE (-2)
 
 /* Big buttons on the lower screen. Returns the chosen index, or -1. */
 int ui_grid(UiGrid *grid);

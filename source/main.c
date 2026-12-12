@@ -51,17 +51,21 @@ int main(int argc, char **argv)
     installed_load();
     if (!net_init()) ui_error("net_init");
 
-    if (g_config.checkOnStart && net_connected()) {
-        self_update(true);
-        if (!g_quit) screen_startup_updates();
-    }
+    if (g_config.checkOnStart && net_connected()) self_update(true);
+    if (!g_quit) store_start();
 
     int sel = 0;
     while (!g_quit) {
         UiGrid grid = { .choices = { { tr(STR_GAMES), ICON_GAME }, { tr(STR_APPS), ICON_APPS },
                                      { tr(STR_FILE_MANAGER), ICON_FOLDER }, { tr(STR_SETTINGS), ICON_GEAR } },
-                        .count = 4, .sel = sel, .exitLabel = tr(STR_EXIT), .top = home_top };
+                        .count = 4, .sel = sel, .exitLabel = tr(STR_EXIT), .top = home_top,
+                        .idle = store_home_idle };
         int choice = ui_grid(&grid);
+        if (choice == UI_GRID_IDLE) {
+            sel = grid.sel;
+            store_home();
+            continue;
+        }
         if (choice < 0) break;
         sel = choice;
         switch (sel) {
@@ -72,6 +76,7 @@ int main(int argc, char **argv)
         }
     }
 
+    store_stop();
     net_exit();
     amExit();
     romfsExit();

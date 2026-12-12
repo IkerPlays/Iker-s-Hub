@@ -13,9 +13,14 @@
 
 static u32 *socBuffer;
 static bool ready, socReady, sslReady;
+/* one transfer at a time: the TLS library is not set up for more */
+static LightLock netLock;
+static int waiting; /* transfers with interface that want the network */
+static bool stopping;
 
 bool net_init(void)
 {
+    LightLock_Init(&netLock);
     socBuffer = memalign(SOC_ALIGN, SOC_SIZE);
     if (!socBuffer || R_FAILED(socInit(socBuffer, SOC_SIZE))) return false;
     socReady = true;
@@ -100,21 +105,8 @@ static int on_progress(void *user, curl_off_t total, curl_off_t now, curl_off_t 
     return 0;
 }
 
-static bool perform(const char *url, Transfer *t, char *error, size_t errorSize)
+static void configure(CURL *curl, const char *url, Transfer *t, char *detail)
 {
-    if (!ready || !net_connected()) {
-        snprintf(error, errorSize, "%s", tr(STR_NO_WIFI));
-        return false;
-    }
-    CURL *curl = curl_easy_init();
-    CURLM *multi = curl_multi_init();
-    if (!curl || !multi) {
-        if (curl) curl_easy_cleanup(curl);
-        if (multi) curl_multi_cleanup(multi);
-        snprintf(error, errorSize, "curl");
-        return false;
-    }
-    char detail[CURL_ERROR_SIZE] = "";
     curl_easy_setopt(curl, CURLOPT_URL, url);
     curl_easy_setopt(curl, CURLOPT_USERAGENT, "IkersHub/" APP_VERSION);
     curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
@@ -138,6 +130,26 @@ static bool perform(const char *url, Transfer *t, char *error, size_t errorSize)
     curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
     curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, on_progress);
     curl_easy_setopt(curl, CURLOPT_XFERINFODATA, t);
+}
+
+static bool perform(const char *url, Transfer *t, char *error, size_t errorSize)
+{
+    if (!ready || !net_connected()) {
+        snprintf(error, errorSize, "%s", tr(STR_NO_WIFI));
+        return false;
+    }
+    CURL *curl = curl_easy_init();
+    CURLM *multi = curl_multi_init();
+    if (!curl || !multi) {
+        if (curl) curl_easy_cleanup(curl);
+        if (multi) curl_multi_cleanup(multi);
+        snprintf(error, errorSize, "curl");
+        return false;
+    }
+    char detail[CURL_ERROR_SIZE] = "";
+    configure(curl, url, t, detail);
+    __atomic_add_fetch(&waiting, 1, __ATOMIC_SEQ_CST);
+    LightLock_Lock(&netLock);
     curl_multi_add_handle(multi, curl);
 
     /* closing the lid must not cut the connection */
@@ -163,6 +175,8 @@ static bool perform(const char *url, Transfer *t, char *error, size_t errorSize)
     curl_easy_cleanup(curl);
     curl_multi_cleanup(multi);
     aptSetSleepAllowed(true);
+    LightLock_Unlock(&netLock);
+    __atomic_sub_fetch(&waiting, 1, __ATOMIC_SEQ_CST);
 
     if (cancelled) {
         snprintf(error, errorSize, "%s", tr(STR_CANCELLED));
@@ -172,6 +186,46 @@ static bool perform(const char *url, Transfer *t, char *error, size_t errorSize)
         snprintf(error, errorSize, "%s", detail[0] ? detail : curl_easy_strerror(result));
         return false;
     }
+    return true;
+}
+
+static bool give_way(void)
+{
+    return __atomic_load_n(&waiting, __ATOMIC_SEQ_CST) > 0 || __atomic_load_n(&stopping, __ATOMIC_SEQ_CST);
+}
+
+static int on_quiet_progress(void *user, curl_off_t total, curl_off_t now, curl_off_t ut, curl_off_t un)
+{
+    (void)user; (void)total; (void)now; (void)ut; (void)un;
+    return give_way();
+}
+
+void net_stop_background(void)
+{
+    __atomic_store_n(&stopping, true, __ATOMIC_SEQ_CST);
+}
+
+bool net_fetch_quiet(const char *url, char **out, bool *interrupted)
+{
+    Transfer t = { 0 };
+    char detail[CURL_ERROR_SIZE] = "";
+    *out = NULL;
+    *interrupted = false;
+    if (!ready) return false;
+    CURL *curl = curl_easy_init();
+    if (!curl) return false;
+    configure(curl, url, &t, detail);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, on_quiet_progress);
+    LightLock_Lock(&netLock);
+    CURLcode result = give_way() ? CURLE_ABORTED_BY_CALLBACK : curl_easy_perform(curl);
+    LightLock_Unlock(&netLock);
+    curl_easy_cleanup(curl);
+    *interrupted = result == CURLE_ABORTED_BY_CALLBACK;
+    if (result != CURLE_OK || !t.text) {
+        free(t.text);
+        return false;
+    }
+    *out = t.text;
     return true;
 }
 

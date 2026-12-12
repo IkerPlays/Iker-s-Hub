@@ -44,6 +44,11 @@ Las notas de cada versión van en `notes/<version>.md`.
 
 Las consolas solo reciben devbuilds con *Ajustes > Recibir devbuilds*.
 
+## Catálogo
+
+Se descarga en segundo plano al abrir la app y al volver a ella. La última copia se guarda en
+`sdmc:/3ds/IkersHub/catalog.json`.
+
 ## Controles
 
 - Listas: cruceta, A, B, o tocar (tocar dos veces abre).

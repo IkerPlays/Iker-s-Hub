@@ -13,27 +13,181 @@
 static Catalog catalog;
 static bool loaded;
 
-static bool load_catalog(bool quiet)
+#define CACHE_PATH APP_DIR "/catalog.json"
+#define STACK_SIZE (128 * 1024)
+#define RETRIES 3
+
+/* The thread only downloads. Everything else happens on the main thread, at
+   points where no screen holds a pointer into the catalog. */
+static Thread worker;
+static char workerUrl[URL_LEN + 32];
+static char *workerJson;
+static bool workerInterrupted, workerDone;
+
+static bool wanted;    /* a refresh has to start */
+static bool announce;  /* show the update pop-up when fresh data arrives */
+static bool arrived;   /* fresh data came and the pop-up is still to be shown */
+static int failures;
+static u64 retryAt;
+static aptHookCookie hook;
+
+static void catalog_url(char *url, size_t size)
 {
-    char url[URL_LEN + 32], error[300], *json = NULL;
     size_t n = strlen(g_config.server);
     while (n && g_config.server[n - 1] == '/') n--;
-    snprintf(url, sizeof(url), "%.*s/api/catalog.json", (int)n, g_config.server);
-    if (!net_get_text(url, tr(STR_LOADING), &json, error, sizeof(error))) {
-        if (!quiet) ui_error(error);
-        return false;
-    }
+    snprintf(url, size, "%.*s/api/catalog.json", (int)n, g_config.server);
+}
+
+static bool use_json(const char *json)
+{
     Catalog fresh;
-    bool ok = catalog_parse(json, &fresh);
-    free(json);
-    if (!ok) {
-        if (!quiet) ui_error("catalog.json");
-        return false;
-    }
+    if (!catalog_parse(json, &fresh)) return false;
     catalog_free(&catalog);
     catalog = fresh;
     loaded = true;
     return true;
+}
+
+static void fetch_in_background(void *arg)
+{
+    (void)arg;
+    net_fetch_quiet(workerUrl, &workerJson, &workerInterrupted);
+    __atomic_store_n(&workerDone, true, __ATOMIC_SEQ_CST);
+}
+
+static bool finished(void)
+{
+    return worker && __atomic_load_n(&workerDone, __ATOMIC_SEQ_CST);
+}
+
+static void start_worker(void)
+{
+    s32 priority = 0x30;
+    svcGetThreadPriority(&priority, CUR_THREAD_HANDLE);
+    catalog_url(workerUrl, sizeof(workerUrl));
+    workerDone = false;
+    wanted = false;
+    /* lower priority than the interface, so it never makes it stutter */
+    worker = threadCreate(fetch_in_background, NULL, STACK_SIZE, priority + 1, -2, false);
+}
+
+/* Takes in a finished download and starts a pending one. */
+static void store_poll(void)
+{
+    if (finished()) {
+        threadJoin(worker, U64_MAX);
+        threadFree(worker);
+        worker = NULL;
+        char url[sizeof(workerUrl)];
+        catalog_url(url, sizeof(url));
+        if (strcmp(url, workerUrl)) {
+            wanted = true; /* the server was changed meanwhile */
+        } else if (workerJson && use_json(workerJson)) {
+            write_file_atomic(CACHE_PATH, workerJson);
+            arrived = announce;
+            announce = false;
+            failures = 0;
+        } else if (workerInterrupted) {
+            wanted = true;
+        } else if (++failures < RETRIES) {
+            /* just after waking up the wifi may not be back yet */
+            wanted = true;
+            retryAt = osGetTime() + 8000;
+        }
+        free(workerJson);
+        workerJson = NULL;
+    }
+    if (wanted && !worker && osGetTime() >= retryAt) start_worker();
+}
+
+static bool store_idle(void *ctx)
+{
+    (void)ctx;
+    return finished() || (wanted && !worker && osGetTime() >= retryAt);
+}
+
+void store_refresh(bool popup)
+{
+    wanted = true;
+    announce |= popup;
+    failures = 0;
+    retryAt = 0;
+    store_poll();
+}
+
+static void on_apt(APT_HookType type, void *param)
+{
+    (void)param;
+    /* coming back from the HOME menu or from sleep counts as entering again */
+    if (type == APTHOOK_ONRESTORE || type == APTHOOK_ONWAKEUP) {
+        wanted = true;
+        announce = g_config.checkOnStart;
+        failures = 0;
+        retryAt = osGetTime() + 3000;
+    }
+}
+
+void store_start(void)
+{
+    char *saved = read_file_text(CACHE_PATH, 4 * 1024 * 1024);
+    if (saved) use_json(saved);
+    free(saved);
+    aptHook(&hook, on_apt, NULL);
+    store_refresh(g_config.checkOnStart);
+}
+
+bool store_home_idle(void *ctx)
+{
+    return arrived || store_idle(ctx);
+}
+
+void store_home(void)
+{
+    store_poll();
+    if (arrived) {
+        arrived = false;
+        screen_startup_updates();
+    }
+}
+
+void store_stop(void)
+{
+    aptUnhook(&hook);
+    net_stop_background();
+    if (worker) {
+        threadJoin(worker, U64_MAX);
+        threadFree(worker);
+        worker = NULL;
+        free(workerJson);
+        workerJson = NULL;
+    }
+}
+
+/* Waiting for the first catalog ever. false if the user gives up. */
+static bool wait_for_worker(void)
+{
+    while (worker && !finished() && !g_quit) {
+        ui_status(tr(STR_LOADING), workerUrl);
+        hidScanInput();
+        if (hidKeysDown() & KEY_B) return false;
+    }
+    store_poll();
+    return true;
+}
+
+static bool load_catalog(void)
+{
+    char url[URL_LEN + 32], error[300], *json = NULL;
+    catalog_url(url, sizeof(url));
+    if (!net_get_text(url, tr(STR_LOADING), &json, error, sizeof(error))) {
+        ui_error(error);
+        return false;
+    }
+    bool ok = use_json(json);
+    if (ok) write_file_atomic(CACHE_PATH, json);
+    else ui_error("catalog.json");
+    free(json);
+    return ok;
 }
 
 static bool has_update(const Item *item, const Installed **which)
@@ -259,11 +413,13 @@ static void show_list(int type, bool official)
                  tr(official ? STR_IKERS : STR_ONLINE), search[0] ? ": " : "", search);
         UiList list = { .title = title, .hint = tr(STR_HINT_STORE), .count = view.count,
                         .sel = sel, .ctx = title, .row = view_row, .icon = view_icon,
-                        .top = view_top, .action = tr(STR_FIND) };
+                        .top = view_top, .action = tr(STR_FIND), .idle = store_idle };
         u32 key = ui_list_run(&list);
         sel = list.sel;
         if (key == 0) return;
-        if (key == KEY_B) {
+        if (key == UI_IDLE) {
+            store_poll();
+        } else if (key == KEY_B) {
             if (!search[0]) return;
             search[0] = 0;
             sel = 0;
@@ -273,7 +429,7 @@ static void show_list(int type, bool official)
             if (!ui_keyboard(tr(STR_SEARCH), search, search, sizeof(search))) search[0] = 0;
             sel = 0;
         } else if (key == KEY_SELECT) {
-            load_catalog(false);
+            load_catalog();
         }
     }
 }
@@ -292,11 +448,18 @@ void screen_store(int type)
     int sel = 0;
     while (!g_quit) {
         UiGrid grid = { .choices = { { tr(STR_IKERS), ICON_STAR }, { tr(STR_ONLINE), ICON_GLOBE } },
-                        .count = 2, .sel = sel, .ctx = &type, .top = source_top };
+                        .count = 2, .sel = sel, .ctx = &type, .top = source_top, .idle = store_idle };
         int choice = ui_grid(&grid);
+        if (choice == UI_GRID_IDLE) {
+            sel = grid.sel;
+            store_poll();
+            continue;
+        }
         if (choice < 0) return;
         sel = choice;
-        if (loaded || load_catalog(false)) show_list(type, choice == 0);
+        store_poll();
+        if (!loaded && !wait_for_worker()) continue;
+        if (loaded || load_catalog()) show_list(type, choice == 0);
     }
 }
 
@@ -304,7 +467,6 @@ void screen_store(int type)
 
 void screen_startup_updates(void)
 {
-    if (!net_connected() || !load_catalog(true)) return;
     static int pending[1000];
     int count = 0;
     for (int i = 0; i < catalog.count; i++)

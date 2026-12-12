@@ -34,6 +34,13 @@ void screen_qr(void);
 void screen_receive(void);
 void screen_settings(void);
 void screen_startup_updates(void);
+
+/* The catalog is refreshed in the background (store.c). */
+void store_start(void);            /* loads the saved copy and asks for a new one */
+void store_refresh(bool announce); /* announce = show the pop-up when it arrives */
+bool store_home_idle(void *ctx);   /* true when store_home has something to do */
+void store_home(void);
+void store_stop(void);
 void self_update(bool quiet);
 
 /* Downloads a link typed, scanned or received, then installs it if it is a CIA.

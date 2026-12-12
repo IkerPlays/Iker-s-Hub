@@ -386,6 +386,7 @@ u32 ui_list_run(UiList *l)
 {
     list_clamp(l);
     while (!g_quit) {
+        if (l->idle && l->idle(l->ctx)) return UI_IDLE;
         list_draw(l);
         hidScanInput();
         u32 down = hidKeysDown();
@@ -471,6 +472,7 @@ int ui_grid(UiGrid *g)
     int columns = g->count <= 4 ? 2 : 3;
     if (g->sel < 0 || g->sel >= g->count) g->sel = 0;
     while (!g_quit) {
+        if (g->idle && g->idle(g->ctx)) return UI_GRID_IDLE;
         ui_begin();
         ui_top();
         if (g->top) g->top(g->ctx, g->sel);
