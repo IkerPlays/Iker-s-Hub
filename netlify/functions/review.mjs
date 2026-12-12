@@ -17,7 +17,9 @@ export default async (request) => {
   const response = await fetch(`${url}/rest/v1/rpc/review_submission`, {
     method: "POST",
     headers: { apikey: publicKey(env), Authorization: authorization, "Content-Type": "application/json" },
-    body: JSON.stringify({ p_id: input.id, p_accept: input.accept }),
+    body: JSON.stringify({ p_id: input.id, p_accept: input.accept,
+      ...(String(input.reason || "").trim() && { p_reason: String(input.reason).trim() }),
+      ...(typeof input.seen === "string" && input.seen && { p_seen: input.seen }) }),
   });
   const submission = await response.json().catch(() => ({}));
   if (!response.ok) return json({ error: submission.message || `Supabase ${response.status}` }, 403);
@@ -25,7 +27,7 @@ export default async (request) => {
   let issueClosed = true;
   if (submission.issue_number && env.GITHUB_TOKEN) {
     try {
-      await github(env.GITHUB_TOKEN, repository(env)).closeIssue(submission.issue_number, input.accept);
+      await github(env.GITHUB_TOKEN, repository(env)).closeIssue(submission.issue_number, input.accept, submission.reject_reason || "");
     } catch (problem) {
       console.error("could not close the issue:", problem.message);
       issueClosed = false;

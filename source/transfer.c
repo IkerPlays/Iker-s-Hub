@@ -29,8 +29,15 @@ bool fetch_and_handle(const char *url, bool ask)
     if (isCia && !has_extension(name, ".cia") && strlen(name) + 5 < sizeof(name))
         strcat(name, ".cia");
 
-    if (!fs_unique(is3dsx ? "sdmc:/3ds" : DOWNLOAD_DIR, name, path, sizeof(path)) ||
-        rename(temp, path)) {
+    /* an app you already have is replaced, like an update; other files never */
+    bool placed;
+    if (isCia || is3dsx) {
+        fs_join(path, sizeof(path), is3dsx ? "sdmc:/3ds" : DOWNLOAD_DIR, name);
+        placed = !fs_is_dir(path) && fs_replace(temp, path);
+    } else {
+        placed = fs_unique(DOWNLOAD_DIR, name, path, sizeof(path)) && !rename(temp, path);
+    }
+    if (!placed) {
         remove(temp);
         ui_error(name);
         return false;

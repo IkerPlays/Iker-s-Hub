@@ -4,8 +4,9 @@
 #include "core/util.h"
 #include "fsutil.h"
 #include "i18n.h"
-#include "install.h"
+#include "images.h"
 #include "net.h"
+#include "queue.h"
 #include "ui.h"
 
 #include <ctype.h>
@@ -51,7 +52,7 @@ static bool use_json(const char *json)
 static void fetch_in_background(void *arg)
 {
     (void)arg;
-    net_fetch_quiet(workerUrl, &workerJson, &workerInterrupted);
+    net_fetch_quiet(workerUrl, &workerJson, NULL, &workerInterrupted);
     __atomic_store_n(&workerDone, true, __ATOMIC_SEQ_CST);
 }
 
@@ -136,14 +137,35 @@ void store_start(void)
     store_refresh(g_config.checkOnStart);
 }
 
+/* For the screens of the catalog: new data or a finished download. */
+static bool lists_idle(void *ctx)
+{
+    return store_idle(ctx) || queue_pending();
+}
+
+static void lists_poll(void)
+{
+    queue_poll();
+    store_poll();
+}
+
+/* The detail page holds an item, so the catalog must not change under it. */
+static bool detail_idle(void *ctx)
+{
+    (void)ctx;
+    return queue_pending();
+}
+
 bool store_home_idle(void *ctx)
 {
-    return arrived || store_idle(ctx);
+    return arrived || lists_idle(ctx) || update_check_ready();
 }
 
 void store_home(void)
 {
-    store_poll();
+    update_check_poll();
+    if (g_quit) return;
+    lists_poll();
     if (arrived) {
         arrived = false;
         screen_startup_updates();
@@ -199,74 +221,79 @@ static bool has_update(const Item *item, const Installed **which)
     return true;
 }
 
-static bool install_item(const Item *item, bool cia)
+static void start_download(const Item *item, bool cia)
 {
-    const Download *download = cia ? &item->cia : &item->dsx;
-    if (!download->url[0]) {
-        ui_error(tr(STR_NO_DOWNLOAD));
-        return false;
-    }
-    char safe[128], name[160], path[PATH_LEN], error[300];
-    utf8_copy(safe, sizeof(safe), item->name);
-    sanitize_filename(safe);
-    if (!safe[0]) snprintf(safe, sizeof(safe), "%s", item->id);
-    snprintf(name, sizeof(name), "%s.%s", safe, cia ? "cia" : "3dsx");
-
-    Installed entry = { 0 };
-    const Installed *old = installed_find(item->id);
-    fs_join(path, sizeof(path), cia ? DOWNLOAD_DIR : "sdmc:/3ds", name);
-    if (!cia) {
-        /* keep the same file when updating, and never replace someone else's */
-        if (old && !strcmp(old->format, "3dsx") && old->path[0])
-            snprintf(path, sizeof(path), "%s", old->path);
-        else if (!fs_unique("sdmc:/3ds", name, path, sizeof(path)))
-            return false;
-    }
-
-    if (!net_download(download->url, path, item->name, NULL, 0, error, sizeof(error))) {
-        ui_error(error);
-        return false;
-    }
-    utf8_copy(entry.id, sizeof(entry.id), item->id);
-    utf8_copy(entry.name, sizeof(entry.name), item->name);
-    utf8_copy(entry.version, sizeof(entry.version), item->version);
-    snprintf(entry.format, sizeof(entry.format), "%s", cia ? "cia" : "3dsx");
-
-    if (cia) {
-        bool ok = install_cia(path, &entry.titleId);
-        if (!ok || g_config.deleteCia) remove(path);
-        if (!ok) return false;
-    } else {
-        utf8_copy(entry.path, sizeof(entry.path), path);
-    }
-    installed_put(&entry);
-    if (cia && is_own_title(entry.titleId)) {
-        ui_message(item->name, tr(STR_RESTART));
-        aptSetChainloaderToSelf();
-        g_quit = true;
-    }
-    return true;
+    if (!queue_add(item, cia)) return;
+    if (ui_dialog(item->name, tr(STR_QUEUE_ADDED), tr(STR_KEEP_BROWSING), tr(STR_SEE_QUEUE), NULL) == KEY_Y)
+        screen_queue();
 }
 
 /* ---- detail page ---- */
 
-enum { ACT_CIA, ACT_3DSX, ACT_OPEN, ACT_FORGET };
+enum { ACT_QUEUE, ACT_CIA, ACT_3DSX, ACT_OPEN, ACT_SHOTS, ACT_NOTES, ACT_FORGET, ACT_COUNT };
 
 typedef struct {
     const Item *item;
-    int actions[4];
+    int actions[ACT_COUNT];
     int count;
 } Detail;
 
 static void detail_row(void *ctx, int i, char *label, size_t ln, char *right, size_t rn, bool *marked)
 {
-    static const StringId names[] = { STR_INSTALL_CIA, STR_DOWNLOAD_3DSX, STR_OPEN_APP, STR_FORGET };
+    static const StringId names[] = { STR_SEE_QUEUE, STR_INSTALL_CIA, STR_DOWNLOAD_3DSX, STR_OPEN_APP,
+                                      STR_SHOTS, STR_NOTES, STR_FORGET };
     Detail *d = ctx;
     int action = d->actions[i];
     snprintf(label, ln, "%s", tr(names[action]));
     const Download *file = action == ACT_CIA ? &d->item->cia : action == ACT_3DSX ? &d->item->dsx : NULL;
     if (file && file->size) ui_format_size(file->size, right, rn);
-    (void)marked;
+    Job job;
+    if (action == ACT_QUEUE && queue_get(queue_find(d->item->id), &job)) {
+        if (job.state == JOB_ACTIVE && job.total)
+            snprintf(right, rn, "%u%%", (unsigned)(job.done * 100 / job.total));
+        else
+            snprintf(right, rn, "%s", tr(job.state == JOB_FAILED ? STR_ERROR : STR_QUEUED));
+        *marked = true;
+    }
+}
+
+static int shot_count(const Item *item)
+{
+    int n = 0;
+    while (n < MAX_SHOTS && item->shots[n]) n++;
+    return n;
+}
+
+static void show_shots(const Item *item)
+{
+    int count = shot_count(item), at = 0;
+    while (!g_quit && count) {
+        ui_begin();
+        ui_top_plain();
+        C2D_Image picture;
+        bool failed = false;
+        if (images_get(item->shots[at], &picture, &failed)) ui_image(picture, 0, 0, 400, 240);
+        else ui_text_center(200, 108, 0.55f, COL_DIM, tr(failed ? STR_NO_IMAGE : STR_LOADING));
+        ui_bottom();
+        ui_text_center(160, 12, 0.52f, COL_TEXT, item->name);
+        char position[24];
+        snprintf(position, sizeof(position), "%d/%d", at + 1, count);
+        ui_text_center(160, 40, 0.55f, COL_DIM, position);
+        if (count > 1) {
+            ui_button(60, 80, 200, 40, tr(STR_PREVIOUS), ICON_NONE, false);
+            ui_button(60, 140, 200, 40, tr(STR_NEXT), ICON_NONE, false);
+        }
+        ui_tabs(tr(STR_BACK), NULL);
+        ui_end();
+
+        hidScanInput();
+        u32 down = hidKeysDown();
+        if ((down & (KEY_RIGHT | KEY_R | KEY_A)) || ui_touched(down, 60, 140, 200, 40))
+            at = (at + 1) % count;
+        if ((down & (KEY_LEFT | KEY_L)) || ui_touched(down, 60, 80, 200, 40))
+            at = (at + count - 1) % count;
+        if ((down & KEY_B) || ui_tab_touched(down) == 1) return;
+    }
 }
 
 static Icon kind_icon(const Item *item)
@@ -276,15 +303,22 @@ static Icon kind_icon(const Item *item)
 
 static void item_info(const Item *item)
 {
-    char line[96], size[24];
+    char line[160], size[24];
     const Installed *e = installed_find(item->id), *old = NULL;
     ui_dots(22);
     ui_panel(12, 30, 376, 188);
     ui_round(22, 40, 44, 44, 8, ui_icon_color(kind_icon(item)));
     ui_round(25, 43, 38, 38, 6, RGB(0xfa, 0xf7, 0xe8));
-    ui_icon(kind_icon(item), 44, 62, 28, ui_icon_color(kind_icon(item)));
+    C2D_Image picture;
+    if (images_get(item->icon, &picture, NULL)) ui_image(picture, 23, 41, 42, 42);
+    else ui_icon(kind_icon(item), 44, 62, 28, ui_icon_color(kind_icon(item)));
     ui_text_fit(76, 40, 300, 0.66f, COL_TEXT, item->name);
-    ui_text_fit(76, 64, 300, 0.45f, COL_DIM, item->author[0] ? item->author : "?");
+    if (item->count)
+        snprintf(line, sizeof(line), "%s  -  %lu %s", item->author[0] ? item->author : "?",
+                 (unsigned long)item->count, tr(STR_TIMES));
+    else
+        snprintf(line, sizeof(line), "%s", item->author[0] ? item->author : "?");
+    ui_text_fit(76, 64, 300, 0.45f, COL_DIM, line);
 
     ui_badge(22, 92, 66, tr(STR_VERSION));
     ui_text_fit(94, 91, 130, 0.45f, COL_TEXT, item->version[0] ? item->version : "-");
@@ -293,7 +327,7 @@ static void item_info(const Item *item)
     else snprintf(size, sizeof(size), "-");
     ui_badge(232, 92, 60, tr(STR_SIZE));
     ui_text_fit(298, 91, 84, 0.45f, COL_TEXT, size);
-    snprintf(line, sizeof(line), "%s", "");
+    line[0] = 0;
     if (has_update(item, &old)) snprintf(line, sizeof(line), "%s (%s %s)", tr(STR_UPDATE_AVAILABLE), tr(STR_YOU_HAVE), old->version);
     else if (e && installed_present(e)) snprintf(line, sizeof(line), "%s", tr(STR_INSTALLED));
     if (line[0]) ui_text_fit(22, 111, 356, 0.45f, old ? COL_ORANGE : COL_GREEN, line);
@@ -308,7 +342,8 @@ static void detail_top(void *ctx, int sel)
 
 static Icon detail_icon(void *ctx, int i)
 {
-    static const Icon icons[] = { ICON_CUBE, ICON_DOWNLOAD, ICON_PLAY, ICON_TRASH };
+    static const Icon icons[] = { ICON_DOWNLOAD, ICON_CUBE, ICON_DOWNLOAD, ICON_PLAY, ICON_STAR,
+                                  ICON_INFO, ICON_TRASH };
     return icons[((Detail *)ctx)->actions[i]];
 }
 
@@ -318,27 +353,46 @@ static void show_item(const Item *item)
     while (!g_quit) {
         Detail d = { item, { 0 }, 0 };
         const Installed *e = installed_find(item->id);
+        if (queue_find(item->id) >= 0) d.actions[d.count++] = ACT_QUEUE;
         if (item->cia.url[0]) d.actions[d.count++] = ACT_CIA;
         if (item->dsx.url[0]) d.actions[d.count++] = ACT_3DSX;
         if (e && e->titleId && installed_present(e) && !envIsHomebrew()) d.actions[d.count++] = ACT_OPEN;
+        if (shot_count(item)) d.actions[d.count++] = ACT_SHOTS;
+        if (item->notes) d.actions[d.count++] = ACT_NOTES;
         if (e) d.actions[d.count++] = ACT_FORGET;
 
         UiList list = { .title = item->name, .hint = tr(STR_HINT_MENU), .count = d.count,
-                        .sel = sel, .ctx = &d, .row = detail_row, .icon = detail_icon, .top = detail_top };
+                        .sel = sel, .ctx = &d, .row = detail_row, .icon = detail_icon,
+                        .top = detail_top, .idle = detail_idle };
         u32 key = ui_list_run(&list);
+        sel = list.sel;
+        if (key == UI_IDLE) {
+            queue_poll();
+            continue;
+        }
         if (key == KEY_B || key == 0) return;
         if (key != KEY_A) continue;
-        sel = list.sel;
         switch (d.actions[sel]) {
+        case ACT_QUEUE:
+            screen_queue();
+            break;
         case ACT_CIA:
         case ACT_3DSX:
-            if (install_item(item, d.actions[sel] == ACT_CIA) && !g_quit)
-                ui_message(item->name, tr(STR_DONE));
+            start_download(item, d.actions[sel] == ACT_CIA);
             break;
         case ACT_OPEN:
             aptSetChainloader(e->titleId, (e->titleId >> 32) & 0x8000 ? MEDIATYPE_NAND : MEDIATYPE_SD);
             g_quit = true;
             break;
+        case ACT_SHOTS:
+            show_shots(item);
+            break;
+        case ACT_NOTES: {
+            char title[96];
+            snprintf(title, sizeof(title), "%s %s", tr(STR_NOTES), item->version);
+            ui_scroll_text(title, item->notes);
+            break;
+        }
         case ACT_FORGET:
             installed_remove(item->id);
             sel = 0;
@@ -367,6 +421,19 @@ static bool contains(const char *text, const char *wanted)
     return false;
 }
 
+/* kept while the app is open */
+static int sortMode;
+
+static int in_order(const void *a, const void *b)
+{
+    const Item *x = &catalog.items[*(const int *)a], *y = &catalog.items[*(const int *)b];
+    int order = 0;
+    if (sortMode == 1) order = (y->count > x->count) - (y->count < x->count);
+    else if (sortMode == 2) order = strcmp(y->updated, x->updated);
+    /* the catalog comes by name, which settles the rest */
+    return order ? order : *(const int *)a - *(const int *)b;
+}
+
 static void build_view(int type, bool official, const char *search)
 {
     view.count = 0;
@@ -376,6 +443,7 @@ static void build_view(int type, bool official, const char *search)
             (contains(item->name, search) || contains(item->author, search)))
             view.map[view.count++] = i;
     }
+    qsort(view.map, view.count, sizeof(view.map[0]), in_order);
 }
 
 static void view_row(void *ctx, int i, char *label, size_t ln, char *right, size_t rn, bool *marked)
@@ -403,22 +471,37 @@ static Icon view_icon(void *ctx, int i)
     return kind_icon(&catalog.items[view.map[i]]);
 }
 
+static bool view_image(void *ctx, int i, C2D_Image *out)
+{
+    (void)ctx;
+    return images_get(catalog.items[view.map[i]].icon, out, NULL);
+}
+
 static void show_list(int type, bool official)
 {
     char search[64] = "", title[128];
     int sel = 0;
     while (!g_quit) {
         build_view(type, official, search);
-        snprintf(title, sizeof(title), "%s - %s%s%s", tr(type ? STR_APPS : STR_GAMES),
-                 tr(official ? STR_IKERS : STR_ONLINE), search[0] ? ": " : "", search);
+        static const StringId sorts[] = { STR_SORT_NAME, STR_SORT_POPULAR, STR_SORT_RECENT };
+        if (search[0])
+            snprintf(title, sizeof(title), "%s - %s: %s", tr(type ? STR_APPS : STR_GAMES),
+                     tr(official ? STR_IKERS : STR_ONLINE), search);
+        else
+            snprintf(title, sizeof(title), "%s - %s (%s)", tr(type ? STR_APPS : STR_GAMES),
+                     tr(official ? STR_IKERS : STR_ONLINE), tr(sorts[sortMode]));
         UiList list = { .title = title, .hint = tr(STR_HINT_STORE), .count = view.count,
                         .sel = sel, .ctx = title, .row = view_row, .icon = view_icon,
-                        .top = view_top, .action = tr(STR_FIND), .idle = store_idle };
+                        .top = view_top, .action = tr(STR_FIND), .idle = lists_idle,
+                        .image = view_image };
         u32 key = ui_list_run(&list);
         sel = list.sel;
         if (key == 0) return;
         if (key == UI_IDLE) {
-            store_poll();
+            lists_poll();
+        } else if (key == KEY_X) {
+            sortMode = (sortMode + 1) % 3;
+            sel = 0;
         } else if (key == KEY_B) {
             if (!search[0]) return;
             search[0] = 0;
@@ -448,11 +531,11 @@ void screen_store(int type)
     int sel = 0;
     while (!g_quit) {
         UiGrid grid = { .choices = { { tr(STR_IKERS), ICON_STAR }, { tr(STR_ONLINE), ICON_GLOBE } },
-                        .count = 2, .sel = sel, .ctx = &type, .top = source_top, .idle = store_idle };
+                        .count = 2, .sel = sel, .ctx = &type, .top = source_top, .idle = lists_idle };
         int choice = ui_grid(&grid);
         if (choice == UI_GRID_IDLE) {
             sel = grid.sel;
-            store_poll();
+            lists_poll();
             continue;
         }
         if (choice < 0) return;
@@ -485,9 +568,9 @@ void screen_startup_updates(void)
         for (int i = 0; i < count && !g_quit; i++) {
             const Item *item = &catalog.items[pending[i]];
             const Installed *e = installed_find(item->id);
-            if (e) install_item(item, !strcmp(e->format, "cia"));
+            if (e && !queue_add(item, !strcmp(e->format, "cia"))) break;
         }
-        if (!g_quit) ui_message(tr(STR_UPDATES_TITLE), tr(STR_DONE));
+        if (queue_count()) screen_queue();
     } else if (key == KEY_Y) {
         view.count = count;
         memcpy(view.map, pending, count * sizeof(int));
@@ -495,7 +578,7 @@ void screen_startup_updates(void)
         while (!g_quit) {
             UiList list = { .title = tr(STR_UPDATES_TITLE), .hint = tr(STR_HINT_MENU),
                             .count = view.count, .sel = sel, .ctx = (void *)tr(STR_UPDATES_TITLE),
-                            .row = view_row, .icon = view_icon, .top = view_top };
+                            .row = view_row, .icon = view_icon, .top = view_top, .image = view_image };
             u32 pressed = ui_list_run(&list);
             if (pressed == KEY_B || pressed == 0) break;
             sel = list.sel;

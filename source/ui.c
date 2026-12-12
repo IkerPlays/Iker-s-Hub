@@ -19,11 +19,15 @@
 
 static C3D_RenderTarget *topTarget, *bottomTarget;
 static C2D_TextBuf textBuf, measureBuf;
-static bool cancelRequested;
+static bool cancelRequested, cancelArmed;
 static u64 lastDraw, progressStart;
 static uint64_t progressLast;
 static u8 battery = 5;
 static u64 batteryRead;
+static void (*activityText)(char *out, size_t size);
+static char toast[96];
+static u64 toastUntil;
+static uint32_t frameNumber;
 
 void ui_init(void)
 {
@@ -51,6 +55,17 @@ void ui_begin(void)
     if (!aptMainLoop()) g_quit = true;
     C3D_FrameBegin(C3D_FRAME_SYNCDRAW);
     C2D_TextBufClear(textBuf);
+    frameNumber++;
+}
+
+uint32_t ui_frame(void) { return frameNumber; }
+
+void ui_set_activity(void (*activity)(char *out, size_t size)) { activityText = activity; }
+
+void ui_toast(const char *text)
+{
+    snprintf(toast, sizeof(toast), "%s", text);
+    toastUntil = osGetTime() + 4000;
 }
 
 void ui_end(void) { C3D_FrameEnd(0); }
@@ -183,6 +198,14 @@ static void status_bar(void)
         ui_rect(5 + i * 5, 11 - i * 3, 4, 4 + i * 3, i < strength ? COL_BLUE : DOT_COLOR);
     ui_round(24, 3, 70, 12, 5, strength ? COL_BLUE : TAB_COLOR);
     text_fit_center(59, 2, 66, 0.38f, COL_WHITE, tr(strength ? STR_ONLINE_STATE : STR_OFFLINE_STATE));
+
+    char doing[120] = "";
+    if (toast[0] && osGetTime() < toastUntil) snprintf(doing, sizeof(doing), "%s", toast);
+    else if (activityText) activityText(doing, sizeof(doing));
+    if (doing[0]) {
+        ui_icon(ICON_DOWNLOAD, 106, 9, 11, COL_ACCENT);
+        ui_text_fit(116, 2, 160, 0.4f, COL_ACCENT, doing);
+    }
 
     time_t now = time(NULL);
     struct tm *t = localtime(&now);
@@ -361,7 +384,11 @@ static void list_draw(UiList *l)
         if (marked) ui_round(9, y + 3, 6, ROW_H - 10, 3, COL_ORANGE);
         float x = 18;
         Icon icon = l->icon ? l->icon(l->ctx, index) : ICON_NONE;
-        if (icon != ICON_NONE) {
+        C2D_Image picture;
+        if (l->image && l->image(l->ctx, index, &picture)) {
+            ui_image(picture, x - 2, y + 2, 22, 22);
+            x += 25;
+        } else if (icon != ICON_NONE) {
             ui_icon(icon, x + 9, y + 13, 17, ui_icon_color(icon));
             x += 25;
         }
@@ -556,8 +583,8 @@ u32 ui_dialog(const char *title, const char *text, const char *a, const char *y,
         for (int i = 0; i < count; i++)
             if ((down & options[i].key) || ui_touched(down, 40, options[i].y, 240, 36))
                 return options[i].key;
-        /* a message with one button can also be closed with B */
-        if (count == 1 && (down & KEY_B)) return KEY_A;
+        /* without a "no" button, B answers like the first one */
+        if (!b && (down & KEY_B)) return KEY_A;
     }
     return 0;
 }
@@ -587,6 +614,7 @@ bool ui_confirm(const char *title, const char *text)
 void ui_progress_begin(void)
 {
     cancelRequested = false;
+    cancelArmed = false;
     lastDraw = 0;
     progressStart = osGetTime();
     progressLast = 0;
@@ -646,6 +674,90 @@ bool ui_progress(const char *title, const char *detail, uint64_t done, uint64_t 
 
     hidScanInput();
     u32 down = hidKeysDown() | hidKeysHeld();
-    if ((down & KEY_B) || ui_touched(hidKeysDown(), 60, 140, 200, 40)) cancelRequested = true;
+    /* B still held from leaving the last screen does not count */
+    if (!(down & KEY_B)) cancelArmed = true;
+    if ((cancelArmed && (down & KEY_B)) || ui_touched(hidKeysDown(), 60, 140, 200, 40))
+        cancelRequested = true;
     return cancelRequested || g_quit;
+}
+
+void ui_bar(float x, float y, float w, uint64_t done, uint64_t total)
+{
+    ui_round(x, y, w, 18, 8, BTN_SHADOW);
+    if (!total || !done) return;
+    float part = done >= total ? 1.0f : (float)done / (float)total;
+    float filled = 16 + (w - 16) * part;
+    ui_round(x, y, filled, 18, 8, COL_ORANGE);
+    ui_round(x + 3, y + 2, filled - 6, 7, 3, RGB(0xff, 0xc0, 0x45));
+}
+
+void ui_image(C2D_Image image, float x, float y, float w, float h)
+{
+    float iw = image.subtex->width, ih = image.subtex->height;
+    if (!iw || !ih) return;
+    float scale = w / iw < h / ih ? w / iw : h / ih;
+    C2D_DrawImageAt(image, x + (w - iw * scale) / 2, y + (h - ih * scale) / 2, 0.5f, NULL, scale, scale);
+}
+
+/* ---- long texts ---- */
+
+#define TEXT_LINES 200
+#define TEXT_SHOWN 9
+
+/* Cuts text into lines that fit, at spaces when possible. */
+static int split(const char *text, float maxw, float scale, char lines[][96])
+{
+    int count = 0;
+    while (*text && count < TEXT_LINES) {
+        size_t n = 0, space = 0;
+        char line[96];
+        while (text[n] && text[n] != '\n' && n < sizeof(line) - 5) {
+            size_t next = n + 1;
+            while (((unsigned char)text[next] & 0xC0) == 0x80 && next < sizeof(line) - 1) next++;
+            memcpy(line, text, next);
+            line[next] = 0;
+            if (ui_text_width(line, scale) > maxw) break;
+            if (text[n] == ' ') space = n;
+            n = next;
+        }
+        if (text[n] && text[n] != '\n' && text[n] != ' ' && space) n = space;
+        memcpy(lines[count], text, n);
+        lines[count++][n] = 0;
+        text += n;
+        if (*text == '\n' || *text == ' ') text++;
+    }
+    return count;
+}
+
+void ui_scroll_text(const char *title, const char *text)
+{
+    static char lines[TEXT_LINES][96];
+    int count = split(text, 344, 0.45f, lines);
+    int last = count > TEXT_SHOWN ? count - TEXT_SHOWN : 0, first = 0;
+    while (!g_quit) {
+        ui_begin();
+        ui_top();
+        ui_title(ICON_NONE, title);
+        ui_panel(16, 54, 368, 164);
+        for (int i = 0; i < TEXT_SHOWN && first + i < count; i++)
+            ui_text(28, 60 + i * 17, 0.45f, COL_TEXT, lines[first + i]);
+        ui_hint(tr(STR_HINT_SCROLL));
+        ui_bottom();
+        if (last) {
+            ui_button(60, 40, 200, 40, tr(STR_UP), ICON_NONE, false);
+            ui_button(60, 100, 200, 40, tr(STR_DOWN), ICON_NONE, false);
+        }
+        ui_tabs(tr(STR_BACK), NULL);
+        ui_end();
+
+        hidScanInput();
+        u32 down = hidKeysDown(), repeat = hidKeysDownRepeat();
+        if ((repeat & KEY_DOWN) || ui_touched(down, 60, 100, 200, 40)) first++;
+        if ((repeat & KEY_UP) || ui_touched(down, 60, 40, 200, 40)) first--;
+        if (repeat & KEY_RIGHT) first += TEXT_SHOWN;
+        if (repeat & KEY_LEFT) first -= TEXT_SHOWN;
+        if (first > last) first = last;
+        if (first < 0) first = 0;
+        if ((down & (KEY_B | KEY_A)) || ui_tab_touched(down) == 1) return;
+    }
 }

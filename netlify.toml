@@ -8,3 +8,10 @@
     X-Content-Type-Options = "nosniff"
     X-Frame-Options = "DENY"
     Referrer-Policy = "strict-origin-when-cross-origin"
+
+# pictures of the catalog, resized for the console; only from GitHub
+[images]
+  remote_images = [
+    "https://github\\.com/.*",
+    "https://[a-z0-9-]+\\.githubusercontent\\.com/.*",
+  ]

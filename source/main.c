@@ -2,7 +2,9 @@
 #include "config.h"
 #include "fsutil.h"
 #include "i18n.h"
+#include "images.h"
 #include "net.h"
+#include "queue.h"
 #include "ui.h"
 
 #include <sys/stat.h>
@@ -51,14 +53,21 @@ int main(int argc, char **argv)
     installed_load();
     if (!net_init()) ui_error("net_init");
 
-    if (g_config.checkOnStart && net_connected()) self_update(true);
-    if (!g_quit) store_start();
+    queue_start();
+    images_start();
+    store_start();
+    /* none of this waits: the menu is there at once */
+    if (g_config.checkOnStart) update_check_start();
 
     int sel = 0;
     while (!g_quit) {
+        char downloads[48];
+        if (queue_count()) snprintf(downloads, sizeof(downloads), "%s (%d)", tr(STR_DOWNLOADS), queue_count());
+        else snprintf(downloads, sizeof(downloads), "%s", tr(STR_DOWNLOADS));
         UiGrid grid = { .choices = { { tr(STR_GAMES), ICON_GAME }, { tr(STR_APPS), ICON_APPS },
-                                     { tr(STR_FILE_MANAGER), ICON_FOLDER }, { tr(STR_SETTINGS), ICON_GEAR } },
-                        .count = 4, .sel = sel, .exitLabel = tr(STR_EXIT), .top = home_top,
+                                     { tr(STR_FILE_MANAGER), ICON_FOLDER }, { downloads, ICON_DOWNLOAD },
+                                     { tr(STR_SETTINGS), ICON_GEAR } },
+                        .count = 5, .sel = sel, .exitLabel = tr(STR_EXIT), .top = home_top,
                         .idle = store_home_idle };
         int choice = ui_grid(&grid);
         if (choice == UI_GRID_IDLE) {
@@ -66,17 +75,24 @@ int main(int argc, char **argv)
             store_home();
             continue;
         }
-        if (choice < 0) break;
+        if (choice < 0) {
+            if (!g_quit && queue_busy() && !ui_confirm("Iker's Hub", tr(STR_EXIT_BUSY_Q))) continue;
+            break;
+        }
         sel = choice;
         switch (sel) {
         case 0: screen_store(0); break;
         case 1: screen_store(1); break;
         case 2: screen_file_manager(); break;
-        case 3: screen_settings(); break;
+        case 3: screen_queue(); break;
+        case 4: screen_settings(); break;
         }
     }
 
+    queue_stop();
     store_stop();
+    images_stop();
+    update_check_stop();
     net_exit();
     amExit();
     romfsExit();

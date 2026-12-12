@@ -22,6 +22,9 @@
 #define PATH_LEN      1024
 #define URL_LEN       768
 
+/* Where the .3dsx is running from, "" for a CIA. */
+extern char g_selfPath[256];
+
 /* Set when the system asks the app to close. Every screen loop checks it. */
 extern bool g_quit;
 
@@ -42,6 +45,12 @@ bool store_home_idle(void *ctx);   /* true when store_home has something to do *
 void store_home(void);
 void store_stop(void);
 void self_update(bool quiet);
+
+/* The same check in the background, when the app starts (updater.c). */
+void update_check_start(void);
+bool update_check_ready(void);   /* update_check_poll has something to do */
+void update_check_poll(void);    /* main thread: asks about the new version */
+void update_check_stop(void);
 
 /* Downloads a link typed, scanned or received, then installs it if it is a CIA.
    ask: confirm before installing. */

@@ -76,6 +76,8 @@ typedef struct UiList {
     void (*top)(void *ctx, int sel);
     const char *action; /* right tab label, pressed as Y */
     bool (*idle)(void *ctx); /* true = return UI_IDLE */
+    /* a picture for the row in place of the icon; false while there is none */
+    bool (*image)(void *ctx, int i, C2D_Image *out);
 } UiList;
 
 #define UI_IDLE 0xffffffffu
@@ -120,5 +122,18 @@ void ui_status(const char *title, const char *text);
    total = 0 when unknown. */
 void ui_progress_begin(void);
 bool ui_progress(const char *title, const char *detail, uint64_t done, uint64_t total);
+
+/* What is going on in the background, shown in the status bar. */
+void ui_set_activity(void (*activity)(char *out, size_t size));
+/* A short message in the status bar for a few seconds. */
+void ui_toast(const char *text);
+/* A progress bar; nothing filled while total is 0. */
+void ui_bar(float x, float y, float w, uint64_t done, uint64_t total);
+/* The picture fitted inside the box, centred. */
+void ui_image(C2D_Image image, float x, float y, float w, float h);
+/* Grows by one with each frame drawn. */
+uint32_t ui_frame(void);
+/* A long text on the top screen, scrolled with up and down, until B. */
+void ui_scroll_text(const char *title, const char *text);
 
 void ui_format_size(uint64_t bytes, char *out, size_t size);

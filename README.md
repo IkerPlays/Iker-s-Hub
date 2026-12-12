@@ -57,10 +57,26 @@ Se descarga en segundo plano al abrir la app y al volver a ella. La última copi
 - File Manager: X marca, Y abre las acciones, B sube de carpeta, START sale.
 - Recibir desde el PC: `sendurls.py` / `servefiles.py` de FBI, puerto 5000.
 
-## Limitaciones de esta versión
+## Descargas
 
-No hay copia de partidas guardadas, gestión de tickets, reanudación de descargas
-ni gestión de la SD desde el navegador del móvil.
+Van a una cola en segundo plano: puedes seguir navegando. Si se corta la red o cierras la app,
+siguen por donde iban. Si ya tienes el juego, se sobrescribe.
+
+## Iconos, capturas y novedades
+
+- Iconos y capturas: rellena los campos al proponer, o sube al release de GitHub archivos
+  llamados `icon*.png` y `screenshot*.png`. Solo valen imágenes alojadas en GitHub.
+- Novedades: salen del texto del último release.
+
+## Partidas guardadas
+
+En *File Manager > Títulos*: copiar, restaurar y borrar copias. Se guardan en
+`sdmc:/3ds/IkersHub/saves/`. Antes de restaurar se copia la partida actual.
+Los datos extra (*extdata*) no se incluyen.
+
+## Actualizar la base de datos
+
+Cuando cambie `supabase/schema.sql`, vuelve a ejecutarlo entero en el *SQL Editor*. No borra datos.
 
 ## Compilar y probar
 
@@ -69,9 +85,9 @@ ni gestión de la SD desde el navegador del móvil.
 make
 # pruebas en el PC
 make -C tests
-node --test tests/web.test.mjs
+node --test tests/*.test.mjs
 ```
 
 ## Licencias de terceros
 
-cJSON (MIT) y quirc (ISC), en `vendor/`.
+cJSON (MIT), quirc (ISC) y stb_image (MIT o dominio público), en `vendor/`.

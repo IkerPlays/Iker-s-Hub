@@ -2,6 +2,7 @@
 #include "core/util.h"
 #include "i18n.h"
 
+#include <strings.h>
 #include <sys/stat.h>
 
 #include "cJSON.h"
@@ -183,6 +184,13 @@ void installed_remove_title(uint64_t titleId)
             changed = true;
         }
     if (changed) installed_save();
+}
+
+bool installed_path_taken(const char *path, const char *id)
+{
+    for (int i = 0; i < installedCount; i++)
+        if (strcmp(installed[i].id, id) && !strcasecmp(installed[i].path, path)) return true;
+    return false;
 }
 
 bool installed_present(const Installed *entry)

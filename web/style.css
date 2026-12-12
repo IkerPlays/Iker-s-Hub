@@ -28,3 +28,20 @@ dialog img { width: 260px; height: 260px; image-rendering: pixelated; }
 .list a { color: var(--accent); }
 button:disabled { opacity: .5; cursor: default; }
 #repo-note:empty { display: none; }
+.head { display: flex; gap: 12px; align-items: center; }
+.head h2, .head h3 { margin: 0; }
+.head p { margin: 0; }
+.card h3 a { color: var(--text); background: none; padding: 0; text-decoration: none; }
+.icon { width: 48px; height: 48px; border-radius: 10px; object-fit: cover; flex: none; }
+.icon.big { width: 72px; height: 72px; }
+.summary { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+#item { overflow-wrap: anywhere; }
+#item .row { margin: 12px 0; }
+#item .row a { color: var(--text); background: var(--accent); border-radius: 8px; padding: 8px 12px; text-decoration: none; }
+#item > p > a { color: var(--accent); }
+.shots { display: flex; gap: 8px; overflow-x: auto; padding-bottom: 6px; }
+.shot { height: 240px; max-width: 100%; border-radius: 8px; object-fit: contain; }
+.text { white-space: pre-line; }
+.qr { margin: 16px 0; display: inline-block; background: #fff; color: #111; border-radius: 12px; padding: 8px; text-align: center; font-size: .8rem; }
+.qr img { display: block; margin: 0 auto; image-rendering: pixelated; }
+.reason { color: #ffb45c; }

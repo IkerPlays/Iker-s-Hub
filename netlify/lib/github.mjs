@@ -24,9 +24,33 @@ export function github(token, repo, fetcher = fetch) {
       return (await response.json()).number;
     },
 
-    async closeIssue(number, accepted) {
+    // an edited proposal: same issue, open again if it had been rejected
+    async updateIssue(number, issue, { reopen = false } = {}) {
+      const response = await call("PATCH", `/issues/${number}`, {
+        title: issue.title,
+        body: issue.body,
+        ...(reopen && { state: "open", labels: issue.labels }),
+      });
+      if (!response.ok) throw new Error(`GitHub ${response.status}`);
       await call("POST", `/issues/${number}/comments`, {
-        body: accepted ? "Aceptado. Ya está publicado." : "Rechazado.",
+        body: reopen ? "Corregida y enviada de nuevo. Revisa el texto de arriba." : "Editada. Revisa el texto de arriba.",
+      });
+    },
+
+    comment: (number, body) => call("POST", `/issues/${number}/comments`, { body }),
+
+    // the last thing a person (not a bot) wrote on the issue
+    async lastComment(number) {
+      const response = await call("GET", `/issues/${number}/comments?per_page=100`);
+      if (!response.ok) return "";
+      const written = (await response.json()).filter((c) => c.user?.type !== "Bot");
+      return written.at(-1)?.body?.slice(0, 500) || "";
+    },
+
+    async closeIssue(number, accepted, reason = "") {
+      const why = reason ? ` Motivo: ${reason.replaceAll("@", "@\u200b")}` : "";
+      await call("POST", `/issues/${number}/comments`, {
+        body: accepted ? "Aceptado. Ya está publicado." : `Rechazado.${why}`,
       });
       const response = await call("PATCH", `/issues/${number}`, {
         state: "closed",

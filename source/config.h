@@ -30,6 +30,8 @@ Installed *installed_find(const char *id);
 void installed_put(const Installed *entry);
 void installed_remove(const char *id);
 void installed_remove_title(uint64_t titleId);
+/* true when another entry's file is at path */
+bool installed_path_taken(const char *path, const char *id);
 /* false when the title or file is no longer on the console */
 bool installed_present(const Installed *entry);
 

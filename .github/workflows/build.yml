@@ -30,7 +30,7 @@ jobs:
       - name: C core tests
         run: make -C tests
       - name: Web tests
-        run: node --test tests/web.test.mjs
+        run: node --test tests/*.test.mjs
 
   build:
     name: CIA and 3DSX

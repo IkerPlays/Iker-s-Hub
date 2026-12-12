@@ -45,6 +45,78 @@ create table if not exists public.admins (
   user_id uuid primary key references auth.users(id) on delete cascade
 );
 
+-- columns added later; "if not exists" lets this file upgrade an older database
+alter table public.items
+  add column if not exists icon_url       text,
+  add column if not exists screenshots    text[] not null default '{}',
+  add column if not exists download_count integer not null default 0;
+alter table public.submissions
+  add column if not exists icon_url      text,
+  add column if not exists screenshots   text[] not null default '{}',
+  add column if not exists target_item   uuid references public.items(id) on delete cascade,
+  add column if not exists reject_reason text,
+  add column if not exists updated_at    timestamptz not null default now();
+
+-- Images have to live on GitHub: the web resizes them for the 3DS and must not
+-- become a proxy for any address.
+create or replace function public.github_images(urls text[])
+returns boolean language sql immutable set search_path = ''
+as $$
+  select coalesce(array_length(urls, 1), 0) <= 4 and not exists (
+    select 1 from unnest(urls) as u
+    where u is null or char_length(u) > 500
+       or u !~ '^https://(github\.com|[a-z0-9-]+\.githubusercontent\.com)/[^[:space:]]+$')
+$$;
+
+alter table public.items drop constraint if exists items_images;
+alter table public.items add constraint items_images check (
+  public.github_images(screenshots) and (icon_url is null or public.github_images(array[icon_url])));
+alter table public.submissions drop constraint if exists submissions_images;
+alter table public.submissions add constraint submissions_images check (
+  public.github_images(screenshots) and (icon_url is null or public.github_images(array[icon_url])));
+
+-- one download per person, item and day, so the counter is hard to inflate
+create table if not exists public.download_events (
+  item_id uuid not null references public.items(id) on delete cascade,
+  visitor text not null check (char_length(visitor) between 1 and 80),
+  day     date not null default current_date,
+  primary key (item_id, visitor, day)
+);
+
+create or replace function public.count_download(p_item uuid, p_visitor text)
+returns void language plpgsql security definer set search_path = ''
+as $$
+begin
+  insert into public.download_events (item_id, visitor)
+  select id, p_visitor from public.items where id = p_item and status = 'approved'
+  on conflict do nothing;
+  if found then
+    update public.items set download_count = download_count + 1 where id = p_item;
+  end if;
+end $$;
+
+revoke execute on function public.count_download(uuid, text) from public, anon, authenticated;
+grant execute on function public.count_download(uuid, text) to service_role;
+
+-- a new date whenever the content changes, so nobody accepts what they have not seen
+create or replace function public.touch_submission()
+returns trigger language plpgsql set search_path = ''
+as $$
+begin
+  if (new.type, new.name, new.author, new.description, new.github_repo, new.cia_url, new.dsx_url,
+      new.version, new.icon_url, new.screenshots)
+     is distinct from
+     (old.type, old.name, old.author, old.description, old.github_repo, old.cia_url, old.dsx_url,
+      old.version, old.icon_url, old.screenshots) then
+    new.updated_at := clock_timestamp();
+  end if;
+  return new;
+end $$;
+
+drop trigger if exists submissions_touch on public.submissions;
+create trigger submissions_touch before update on public.submissions
+  for each row execute function public.touch_submission();
+
 create or replace function public.is_admin()
 returns boolean language sql stable security definer set search_path = ''
 as $$ select exists (select 1 from public.admins where user_id = auth.uid()) $$;
@@ -55,7 +127,14 @@ drop function if exists public.guard_item();
 
 create or replace function public.touch_item()
 returns trigger language plpgsql set search_path = ''
-as $$ begin new.updated_at := now(); return new; end $$;
+as $$
+begin
+  -- a new download is not a change to the entry
+  if new.download_count is not distinct from old.download_count then
+    new.updated_at := now();
+  end if;
+  return new;
+end $$;
 
 drop trigger if exists touch_item on public.items;
 create trigger touch_item before update on public.items
@@ -80,8 +159,13 @@ drop trigger if exists limit_submissions on public.submissions;
 create trigger limit_submissions before insert on public.submissions
   for each row execute function public.limit_submissions();
 
--- Accepts (publishes it) or rejects a pending proposal, only once.
-create or replace function public.review_submission(p_id bigint, p_accept boolean)
+-- Accepts (publishes it) or rejects a pending proposal, only once. A proposal
+-- with target_item changes that entry, which must belong to whoever proposed it.
+drop function if exists public.review_submission(bigint, boolean);
+drop function if exists public.review_submission(bigint, boolean, text);
+-- p_seen is the updated_at the reviewer was looking at.
+create or replace function public.review_submission(p_id bigint, p_accept boolean, p_reason text default null,
+                                                    p_seen timestamptz default null)
 returns public.submissions language plpgsql security definer set search_path = ''
 as $$
 declare
@@ -96,29 +180,46 @@ begin
   if not found then
     raise exception 'Esa propuesta no existe o ya estaba revisada';
   end if;
-  if p_accept then
-    insert into public.items (owner, type, name, author, description, github_repo, cia_url, dsx_url, version, status)
-    values (s.user_id, s.type, s.name, s.author, s.description, s.github_repo, s.cia_url, s.dsx_url, s.version, 'approved')
+  if p_seen is not null and s.updated_at is distinct from p_seen then
+    raise exception 'La propuesta ha cambiado. Vuelve a mirarla antes de decidir';
+  end if;
+  if p_accept and s.target_item is not null then
+    update public.items
+       set type = s.type, name = s.name, author = s.author, description = s.description,
+           github_repo = s.github_repo, cia_url = s.cia_url, dsx_url = s.dsx_url, version = s.version,
+           icon_url = s.icon_url, screenshots = s.screenshots
+     where id = s.target_item and owner = s.user_id
+    returning id into published;
+    if published is null then
+      raise exception 'Esa publicacion ya no es de quien propuso el cambio';
+    end if;
+  elsif p_accept then
+    insert into public.items (owner, type, name, author, description, github_repo, cia_url, dsx_url,
+                              version, icon_url, screenshots, status)
+    values (s.user_id, s.type, s.name, s.author, s.description, s.github_repo, s.cia_url, s.dsx_url,
+            s.version, s.icon_url, s.screenshots, 'approved')
     returning id into published;
   end if;
   update public.submissions
      set status = case when p_accept then 'approved' else 'rejected' end,
-         item_id = published, reviewed_at = now()
+         item_id = published, reviewed_at = now(),
+         reject_reason = case when p_accept then null else left(nullif(btrim(p_reason), ''), 500) end
    where id = p_id
   returning * into s;
   return s;
 end $$;
 
-revoke execute on function public.review_submission(bigint, boolean) from public, anon;
-grant execute on function public.review_submission(bigint, boolean) to authenticated, service_role;
+revoke execute on function public.review_submission(bigint, boolean, text, timestamptz) from public, anon;
+grant execute on function public.review_submission(bigint, boolean, text, timestamptz) to authenticated, service_role;
 
 alter table public.items enable row level security;
 alter table public.submissions enable row level security;
 alter table public.admins enable row level security;
+alter table public.download_events enable row level security; -- no policies: server only
 
 drop policy if exists items_read on public.items;
 create policy items_read on public.items for select
-  using (status = 'approved' or public.is_admin());
+  using (status = 'approved' or owner = auth.uid() or public.is_admin());
 
 drop policy if exists items_insert on public.items;
 create policy items_insert on public.items for insert to authenticated

@@ -1,6 +1,7 @@
 #include "install.h"
 #include "core/util.h"
 #include "i18n.h"
+#include "net.h"
 #include "ui.h"
 
 #define CHUNK (128 * 1024)
@@ -77,7 +78,7 @@ bool install_cia(const char *path, uint64_t *titleId)
     if (titleId) *titleId = id;
     FS_MediaType media = (id >> 32) & 0x8000 ? MEDIATYPE_NAND : MEDIATYPE_SD;
 
-    aptSetSleepAllowed(false);
+    net_keep_awake(true);
     aptSetHomeAllowed(false);
     Result code = 0;
     CopyResult result = write_cia(path, media, &code);
@@ -92,7 +93,7 @@ bool install_cia(const char *path, uint64_t *titleId)
         }
     }
     aptSetHomeAllowed(true);
-    aptSetSleepAllowed(true);
+    net_keep_awake(false);
 
     if (result == COPY_CANCELLED) ui_message(tr(STR_INSTALLING), tr(STR_CANCELLED));
     if (result == COPY_FAILED) {

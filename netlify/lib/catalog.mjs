@@ -4,6 +4,35 @@
 const CACHE_MS = 10 * 60 * 1000;
 const releases = new Map(); // repo -> { at, value }
 
+// Netlify resizes the picture, so the console never downloads a big one.
+export function thumbnail(origin, url, width, height, fit) {
+  if (!/^https:\/\/(github\.com|[a-z0-9-]+\.githubusercontent\.com)\/\S+$/.test(url || "")) return "";
+  const query = new URLSearchParams({ url, w: String(width), h: String(height), fit, fm: "png" });
+  return `${origin}/.netlify/images?${query}`;
+}
+
+// Release notes as plain text the console can show.
+export function plainNotes(body, limit = 1500) {
+  const text = String(body || "")
+    .replace(/\r/g, "")
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, "")
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/<[^>]+>/g, "")
+    .replace(/^#{1,6}\s*/gm, "")
+    .replace(/[*_`]{1,3}/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return text.length > limit ? `${text.slice(0, limit)}...` : text;
+}
+
+const PICTURE = /\.(png|jpe?g)$/i;
+const assetUrls = (release, prefix) =>
+  (release?.assets || [])
+    .filter((a) => a.name?.toLowerCase().startsWith(prefix) && PICTURE.test(a.name))
+    .sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }))
+    .map((a) => a.browser_download_url);
+
 const https = (url) =>
   typeof url === "string" && url.startsWith("https://") && url.length < 768;
 
@@ -27,7 +56,7 @@ export async function latestRelease(repo, { fetch, token, now = Date.now() }) {
   }
 }
 
-export function toItem(row, release) {
+export function toItem(row, release, origin = "") {
   const downloads = [];
   for (const [format, fallback] of [["cia", row.cia_url], ["3dsx", row.dsx_url]]) {
     const asset = release?.assets?.find((a) => a.name?.toLowerCase().endsWith(`.${format}`));
@@ -40,6 +69,9 @@ export function toItem(row, release) {
   // With a repository, only GitHub says what the version is. Guessing when it
   // cannot be reached would show false "new update" pop-ups.
   const version = row.github_repo ? release?.tag_name || "" : row.version || "";
+  // what was set on the web wins; otherwise pictures attached to the release
+  const icon = row.icon_url || assetUrls(release, "icon")[0];
+  const shots = row.screenshots?.length ? row.screenshots : assetUrls(release, "screenshot");
   return {
     id: row.id,
     type: row.type,
@@ -50,6 +82,14 @@ export function toItem(row, release) {
     repo: row.github_repo || "",
     version: version.slice(0, 40),
     downloads,
+    icon: thumbnail(origin, icon, 48, 48, "cover"),
+    screenshots: shots.slice(0, 4).map((url) => thumbnail(origin, url, 400, 240, "contain")).filter(Boolean),
+    // the originals, for the web page
+    iconSource: icon || "",
+    screenshotSources: shots.slice(0, 4),
+    notes: plainNotes(release?.body),
+    count: row.download_count || 0,
+    updated: release?.published_at || row.created_at || "",
   };
 }
 
@@ -60,7 +100,7 @@ export async function buildCatalog(rows, options) {
     while (next < rows.length) {
       const i = next++;
       const repo = rows[i].github_repo;
-      items[i] = toItem(rows[i], repo ? await latestRelease(repo, options) : null);
+      items[i] = toItem(rows[i], repo ? await latestRelease(repo, options) : null, options.origin);
     }
   };
   await Promise.all(Array.from({ length: 8 }, worker));

@@ -32,9 +32,16 @@
           <button data-group="online">Online</button>
         </div>
         <input id="search" type="search" placeholder="Buscar">
+        <select id="sort" aria-label="Orden">
+          <option value="name">Por nombre</option>
+          <option value="popular">Populares</option>
+          <option value="recent">Recientes</option>
+        </select>
       </div>
       <div id="catalog" class="grid"></div>
     </section>
+
+    <section id="item" hidden></section>
 
     <section id="submit" hidden>
       <h2 id="form-title">Proponer un juego o app</h2>
@@ -58,12 +65,17 @@
         <label>Enlace al .cia (si no hay repositorio) <input name="cia_url" type="url" maxlength="700"></label>
         <label>Enlace al .3dsx (opcional) <input name="dsx_url" type="url" maxlength="700"></label>
         <label>Versión (si no hay repositorio) <input name="version" maxlength="40" placeholder="1.0"></label>
+        <label>Icono (enlace a un PNG o JPG en GitHub) <input name="icon_url" type="url" maxlength="500"></label>
+        <label>Capturas (hasta 4 enlaces de GitHub, uno por línea) <textarea name="screenshots" rows="3"></textarea></label>
+        <p class="hint">Si los dejas vacíos se usan las imágenes del release que se llamen icon… y screenshot…</p>
         <label class="check" id="official-row" hidden><input name="official" type="checkbox"> Mostrar en Iker's</label>
         <div class="row">
           <button type="submit" id="send">Enviar propuesta</button>
           <button type="button" id="cancel-edit" hidden>Cancelar</button>
         </div>
       </form>
+      <h3 id="owned-title" hidden>Mis juegos y apps</h3>
+      <ul id="owned" class="list"></ul>
       <h3 id="mine-title" hidden>Mis propuestas</h3>
       <ul id="mine" class="list"></ul>
     </section>

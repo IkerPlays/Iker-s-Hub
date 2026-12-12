@@ -11,24 +11,25 @@ const json = (body, status, headers = {}) =>
     },
   });
 
-export default async () => {
+export default async (request) => {
   const url = process.env.SUPABASE_URL?.replace(/\/+$/, "");
   const key = publicKey(process.env);
   if (!url || !key) return json({ error: "Faltan SUPABASE_URL y SUPABASE_PUBLISHABLE_KEY (nunca la secret)" }, 500);
 
-  const query =
-    "select=id,type,name,author,description,github_repo,cia_url,dsx_url,version,official" +
-    "&status=eq.approved&order=name.asc&limit=1000";
+  // every column: it keeps working while schema.sql has not been run again, and
+  // only the fields picked in toItem are sent out
+  const query = "select=*&status=eq.approved&order=name.asc&limit=1000";
   const response = await fetch(`${url}/rest/v1/items?${query}`, { headers: { apikey: key } });
   if (!response.ok) return json({ error: `Supabase ${response.status}` }, 503);
 
   const items = await buildCatalog(await response.json(), {
     fetch,
     token: process.env.GITHUB_TOKEN,
+    origin: new URL(request.url).origin,
   });
   return json({ items }, 200, {
     "Cache-Control": "public, max-age=0, must-revalidate",
-    "Netlify-CDN-Cache-Control": "public, max-age=300, stale-while-revalidate=600, durable",
+    "Netlify-CDN-Cache-Control": "public, max-age=120, stale-while-revalidate=600, durable",
   });
 };
 

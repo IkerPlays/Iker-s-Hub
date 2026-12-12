@@ -3,6 +3,7 @@
 #include "ui.h"
 
 #include <dirent.h>
+#include <strings.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
@@ -41,6 +42,25 @@ bool fs_unique(const char *dir, const char *name, char *out, size_t size)
         if (!fs_exists(out)) return true;
     }
     return false;
+}
+
+bool fs_replace(const char *from, const char *to)
+{
+    char old[PATH_LEN];
+    snprintf(old, sizeof(old), "%s.old", to);
+    /* the running .3dsx is held open by RomFS; let go before replacing it */
+    bool self = g_selfPath[0] && !strcasecmp(to, g_selfPath);
+    if (self) romfsExit();
+    bool had = fs_exists(to);
+    if (had) remove(old);
+    bool ok = !had || rename(to, old) == 0;
+    if (ok && rename(from, to)) {
+        ok = false;
+        if (had) rename(old, to);
+    }
+    if (ok && had) remove(old);
+    if (self) romfsInit();
+    return ok;
 }
 
 static bool remove_depth(const char *path, int depth)

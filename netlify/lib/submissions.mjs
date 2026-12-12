@@ -18,6 +18,21 @@ export function cleanSubmission(input) {
     if (row[name] && !/^https:\/\/\S+$/.test(row[name])) return { error: "Los enlaces tienen que empezar por https://" };
   if (!row.github_repo && !row.cia_url && !row.dsx_url) return { error: "Pon un repositorio de GitHub o un enlace." };
   for (const name of ["github_repo", "cia_url", "dsx_url"]) row[name] ||= null;
+
+  const picture = /^https:\/\/(github\.com|[a-z0-9-]+\.githubusercontent\.com)\/\S+$/;
+  const icon = text("icon_url");
+  const shots = (Array.isArray(input.screenshots) ? input.screenshots : [])
+    .filter((value) => typeof value === "string" && value.trim())
+    .map((value) => value.trim());
+  if (shots.length > 4) return { error: "Como mucho 4 capturas." };
+  if ([icon, ...shots].some((value) => value && (value.length > 500 || !picture.test(value))))
+    return { error: "El icono y las capturas tienen que estar en GitHub (repositorio o release)." };
+  row.icon_url = icon || null;
+  row.screenshots = shots;
+
+  const target = text("target_item");
+  if (target && !/^[0-9a-f-]{36}$/i.test(target)) return { error: "Publicación no válida." };
+  row.target_item = target || null;
   return { row };
 }
 
@@ -34,11 +49,16 @@ export function issueFor(submission) {
     ["CIA", submission.cia_url],
     ["3DSX", submission.dsx_url],
     ["Versión", submission.version],
+    ["Icono", submission.icon_url],
+    ["Capturas", submission.screenshots?.join(" ")],
     ["Descripción", submission.description],
   ].filter(([, value]) => value);
   return {
-    title: `[Propuesta] ${kind}: ${safe(submission.name)}`,
+    title: `[${submission.target_item ? "Cambio" : "Propuesta"}] ${kind}: ${safe(submission.name)}`,
     body:
+      // first line, before anything a user wrote: what the workflow will accept
+      (submission.updated_at ? `Revisión: ${submission.updated_at}\n\n` : "") +
+      (submission.target_item ? `Cambio a una publicación existente (${submission.target_item}).\n\n` : "") +
       "```\n" +
       lines.map(([label, value]) => `${label}: ${safe(value)}`).join("\n") +
       "\n```\n\n" +
@@ -47,3 +67,6 @@ export function issueFor(submission) {
     labels: ["propuesta"],
   };
 }
+
+// The revision an issue was showing, or "" for issues without one.
+export const issueRevision = (body) => /^Revisión: ([0-9T:.+-]+)\r?\n/.exec(body || "")?.[1] || "";

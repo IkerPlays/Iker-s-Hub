@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#define MAX_SHOTS 4
+
 typedef struct {
     char url[768];
     uint64_t size;
@@ -19,6 +21,12 @@ typedef struct {
     bool official;    /* true = Iker's */
     Download cia;     /* url empty when missing */
     Download dsx;
+    uint32_t count;   /* times downloaded */
+    char updated[32]; /* ISO date, "" when unknown */
+    /* on the heap, NULL when there is none */
+    char *icon;
+    char *shots[MAX_SHOTS];
+    char *notes;      /* what is new in this version */
 } Item;
 
 typedef struct {

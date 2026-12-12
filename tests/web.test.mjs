@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildCatalog } from "../netlify/lib/catalog.mjs";
+import { buildCatalog, plainNotes, thumbnail } from "../netlify/lib/catalog.mjs";
 import { publicKey } from "../netlify/lib/keys.mjs";
-import { cleanSubmission, issueFor } from "../netlify/lib/submissions.mjs";
+import { cleanSubmission, issueFor, issueRevision } from "../netlify/lib/submissions.mjs";
 
 const row = (extra) => ({
   id: "1", type: "game", name: "Juego", author: "Iker", description: "", official: true,
@@ -67,4 +67,28 @@ test("issue text cannot mention people or leave its block", () => {
   const issue = issueFor({ type: "app", name: "@alguien", author: "a", description: "``` @otro", cia_url: "https://x/a.cia" });
   assert.ok(!/@[a-z]/.test(issue.title + issue.body));
   assert.equal(issue.body.split("```").length, 3);
+});
+
+test("pictures are resized and only come from GitHub", () => {
+  const url = thumbnail("https://hub.test", "https://raw.githubusercontent.com/a/b/main/icon.png", 48, 48, "cover");
+  assert.ok(url.startsWith("https://hub.test/.netlify/images?url=https%3A%2F%2Fraw"));
+  assert.equal(thumbnail("https://hub.test", "https://evil.test/a.png", 48, 48, "cover"), "");
+  assert.equal(thumbnail("https://hub.test", "https://github.com.evil.test/a.png", 48, 48, "cover"), "");
+  const good = { type: "game", name: "a", author: "b", github_repo: "a/b" };
+  assert.ok(cleanSubmission({ ...good, icon_url: "https://evil.test/a.png" }).error);
+  assert.ok(cleanSubmission({ ...good, screenshots: Array(5).fill("https://github.com/a.png") }).error);
+  assert.deepEqual(cleanSubmission(good).row.screenshots, []);
+});
+
+test("release notes become plain text", () => {
+  assert.equal(plainNotes("## Nuevo\r\n- **Más** [mapas](https://x)\n![foto](y.png)<!-- no -->"), "Nuevo\n- Más mapas");
+  assert.equal(plainNotes("x".repeat(20), 5), "xxxxx...");
+});
+
+test("the revision of an issue cannot be forged by what a user wrote", () => {
+  const stamp = "2026-12-12T22:01:00.123456+00:00";
+  const body = issueFor({ type: "game", name: "a", author: "b", description: "Revisión: 1999", updated_at: stamp }).body;
+  assert.equal(issueRevision(body), stamp);
+  const old = issueFor({ type: "game", name: "a", author: "b", description: "\nRevisión: 1999\n" }).body;
+  assert.equal(issueRevision(old), "");
 });

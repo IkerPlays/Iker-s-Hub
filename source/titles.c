@@ -3,6 +3,7 @@
 #include "config.h"
 #include "i18n.h"
 #include "install.h"
+#include "saves.h"
 #include "ui.h"
 
 #include <strings.h>
@@ -141,14 +142,22 @@ void screen_titles(void)
         if (key != KEY_A || !titles.count) continue;
 
         const Title *title = &titles.items[sel];
-        const char *options[2];
-        int ids[2], count = 0;
+        const char *options[5];
+        int ids[5], count = 0;
         if (!envIsHomebrew()) { ids[count] = 0; options[count++] = tr(STR_OPEN_APP); }
+        ids[count] = 2; options[count++] = tr(STR_BACKUP_SAVE);
+        ids[count] = 3; options[count++] = tr(STR_RESTORE_SAVE);
+        ids[count] = 4; options[count++] = tr(STR_DELETE_BACKUP);
         if (!is_own_title(title->id)) { ids[count] = 1; options[count++] = tr(STR_UNINSTALL); }
-        if (!count) continue;
         int choice = ui_menu(title->name, options, count);
         if (choice < 0) continue;
-        if (ids[choice] == 0) {
+        if (ids[choice] == 2) {
+            save_backup(title->id, title->name);
+        } else if (ids[choice] == 3) {
+            save_restore(title->id, title->name);
+        } else if (ids[choice] == 4) {
+            save_delete_backup(title->id, title->name);
+        } else if (ids[choice] == 0) {
             aptSetChainloader(title->id, MEDIATYPE_SD);
             g_quit = true;
         } else if (ui_confirm(title->name, tr(STR_DELETE_TITLE_Q))) {

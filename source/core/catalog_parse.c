@@ -26,6 +26,24 @@ static const char *text(const cJSON *object, const char *key)
     return cJSON_IsString(value) ? value->valuestring : "";
 }
 
+static char *copy(const char *in, size_t max)
+{
+    size_t n = strlen(in);
+    if (!n) return NULL;
+    if (n >= max) n = max - 1;
+    char *out = malloc(n + 1);
+    if (out) utf8_copy(out, n + 1, in);
+    return out;
+}
+
+/* a picture link; a cut one would be useless */
+static char *link_copy(const cJSON *value)
+{
+    if (!cJSON_IsString(value) || !url_is_http(value->valuestring) || strlen(value->valuestring) >= 1024)
+        return NULL;
+    return copy(value->valuestring, 1024);
+}
+
 static void set_download(Download *d, const char *url, const cJSON *size)
 {
     if (!url_is_http(url) || strlen(url) >= sizeof(d->url)) return;
@@ -69,6 +87,17 @@ bool catalog_parse(const char *json, Catalog *out)
             if (!strcmp(format, "cia")) set_download(&item->cia, text(download, "url"), size);
             else if (!strcmp(format, "3dsx")) set_download(&item->dsx, text(download, "url"), size);
         }
+        const cJSON *count = cJSON_GetObjectItemCaseSensitive(entry, "count");
+        if (cJSON_IsNumber(count) && count->valuedouble > 0 && count->valuedouble < 4e9)
+            item->count = (uint32_t)count->valuedouble;
+        utf8_copy(item->updated, sizeof(item->updated), text(entry, "updated"));
+        item->notes = copy(text(entry, "notes"), 2048);
+        item->icon = link_copy(cJSON_GetObjectItemCaseSensitive(entry, "icon"));
+        int shots = 0;
+        const cJSON *shot;
+        cJSON_ArrayForEach(shot, cJSON_GetObjectItemCaseSensitive(entry, "screenshots")) {
+            if (shots < MAX_SHOTS && (item->shots[shots] = link_copy(shot))) shots++;
+        }
         out->count++;
     }
     cJSON_Delete(root);
@@ -77,6 +106,12 @@ bool catalog_parse(const char *json, Catalog *out)
 
 void catalog_free(Catalog *catalog)
 {
+    for (int i = 0; i < catalog->count; i++) {
+        Item *item = &catalog->items[i];
+        free(item->icon);
+        free(item->notes);
+        for (int s = 0; s < MAX_SHOTS; s++) free(item->shots[s]);
+    }
     free(catalog->items);
     catalog->items = NULL;
     catalog->count = 0;
