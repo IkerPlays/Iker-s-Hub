@@ -4,7 +4,7 @@
 static float ox, oy, unit;
 static u32 ink;
 
-#define PAPER RGB(0xfa, 0xf7, 0xe8)
+#define PAPER (g_theme->paper)
 
 /* coordinates are on a 24x24 grid centred on (12, 12) */
 static void box(float x, float y, float w, float h, u32 c)

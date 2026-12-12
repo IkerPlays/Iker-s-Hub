@@ -407,7 +407,7 @@ static void item_info(const Item *item)
     ui_dots(22);
     ui_panel(12, 30, 376, 188);
     ui_round(22, 40, 44, 44, 8, ui_icon_color(kind_icon(item)));
-    ui_round(25, 43, 38, 38, 6, RGB(0xfa, 0xf7, 0xe8));
+    ui_round(25, 43, 38, 38, 6, g_theme->paper);
     C2D_Image picture;
     if (images_get(item->icon, &picture, NULL)) ui_image(picture, 23, 41, 42, 42);
     else ui_icon(kind_icon(item), 44, 62, 28, ui_icon_color(kind_icon(item)));

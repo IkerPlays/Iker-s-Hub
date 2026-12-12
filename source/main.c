@@ -1,4 +1,5 @@
 #include "app.h"
+#include "audio.h"
 #include "config.h"
 #include "fsutil.h"
 #include "i18n.h"
@@ -21,7 +22,7 @@ static void home_top(void *ctx, int sel)
     ui_dots(24);
     ui_panel(16, 34, 368, 150);
     ui_round(172, 46, 56, 56, 12, COL_ACCENT);
-    ui_round(176, 50, 48, 48, 9, RGB(0xfa, 0xf7, 0xe8));
+    ui_round(176, 50, 48, 48, 9, g_theme->paper);
     ui_icon(ICON_GAME, 200, 74, 40, COL_ACCENT);
     ui_text_center(200, 108, 0.95f, COL_TEXT, "Iker's Hub");
     const char *featured = store_featured();
@@ -56,6 +57,7 @@ int main(int argc, char **argv)
     mkdir(APP_DIR, 0777);
     mkdir(DOWNLOAD_DIR, 0777);
     config_load();
+    if (audio_init()) audio_apply();
     installed_load();
     favorites_load();
     if (!net_init()) ui_error("net_init");
@@ -101,6 +103,7 @@ int main(int argc, char **argv)
     store_stop();
     images_stop();
     update_check_stop();
+    audio_exit();
     net_exit();
     amExit();
     romfsExit();

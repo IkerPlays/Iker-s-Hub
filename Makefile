@@ -8,7 +8,7 @@ include $(DEVKITARM)/3ds_rules
 TARGET   := IkersHub
 BUILD    := build
 SOURCES  := source source/core vendor/cjson vendor/quirc
-INCLUDES := source vendor/cjson vendor/quirc vendor/stb
+INCLUDES := source vendor/cjson vendor/quirc vendor/stb vendor/dr
 ROMFS    := romfs
 
 APP_TITLE       := Iker's Hub

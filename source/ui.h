@@ -1,19 +1,20 @@
 /* The interface, in the style of the console's own menus. */
 #pragma once
 #include "app.h"
+#include "theme.h"
 #include <citro2d.h>
 
 #define RGB(r, g, b) C2D_Color32(r, g, b, 0xff)
-#define COL_TEXT   RGB(0x52, 0x4b, 0x41)
-#define COL_DIM    RGB(0x87, 0x7e, 0x60)
-#define COL_PANEL  RGB(0xe2, 0xd8, 0x9e)
-#define COL_ACCENT RGB(0x66, 0x46, 0xd9)
-#define COL_BLUE   RGB(0x2b, 0x8c, 0xbd)
-#define COL_GREEN  RGB(0x1f, 0x9a, 0x66)
-#define COL_PINK   RGB(0xbd, 0x4f, 0x9c)
-#define COL_RED    RGB(0xd2, 0x55, 0x3a)
-#define COL_ORANGE RGB(0xe0, 0x84, 0x14)
-#define COL_GOLD   RGB(0xb9, 0x92, 0x14)
+#define COL_TEXT   (g_theme->text)
+#define COL_DIM    (g_theme->dim)
+#define COL_PANEL  (g_theme->panel)
+#define COL_ACCENT (g_theme->accent)
+#define COL_BLUE   (g_theme->blue)
+#define COL_GREEN  (g_theme->green)
+#define COL_PINK   (g_theme->pink)
+#define COL_RED    (g_theme->red)
+#define COL_ORANGE (g_theme->orange)
+#define COL_GOLD   (g_theme->gold)
 #define COL_SELECT RGB(0x35, 0xd6, 0x74)
 #define COL_WHITE  RGB(0xff, 0xff, 0xff)
 #define COL_WARN   COL_ORANGE

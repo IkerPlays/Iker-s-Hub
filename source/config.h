@@ -8,6 +8,10 @@ typedef struct {
     bool deleteCia;
     bool devbuilds;
     int refresh; /* seconds between checks of the catalog; 0 = only on entering */
+    int theme;
+    char music[128]; /* "off", "tune:N", "sd:*" or "sd:file" */
+    int musicVolume; /* 0-100 */
+    bool sounds;
     char server[URL_LEN];
 } Config;
 

@@ -1,5 +1,7 @@
 #include "core/catalog_parse.h"
 #include "core/http.h"
+#include "core/synth.h"
+#include "core/wav.h"
 #include "core/util.h"
 #include "core/zip.h"
 
@@ -130,10 +132,44 @@ static void test_http(void)
     assert(!http_parse("PUT /upload HTTP/1.1\r\nContent-Length: -1\r\n", &r));
 }
 
+static void test_sound(void)
+{
+    static Synth synth;
+    static int16_t out[SYNTH_RATE];
+    for (int t = 0; t < SYNTH_TRACKS; t++) {
+        synth_start(&synth, t);
+        synth_render(&synth, out, SYNTH_RATE);
+        int loud = 0;
+        for (int i = 0; i < SYNTH_RATE; i++) loud |= out[i] > 2000;
+        assert(loud && synth_track_name(t)[0] && synth_length(t) > SYNTH_RATE * 10);
+    }
+    for (int i = 0; i < SFX_COUNT; i++) {
+        size_t n = synth_sfx((Sfx)i, out, SYNTH_RATE);
+        assert(n > 0 && n < SYNTH_RATE / 2);
+    }
+    assert(synth_sfx(SFX_DONE, out, 10) == 10);
+
+    static const unsigned char wav[] = "RIFF\x2c\0\0\0WAVEfmt \x10\0\0\0\x01\0\x02\0\x44\xac\0\0\x10\xb1\x02\0"
+                                       "\x04\0\x10\0data\x08\0\0\0\1\0\2\0\3\0\4\0";
+    FILE *f = tmpfile();
+    assert(f && fwrite(wav, 1, sizeof(wav) - 1, f) == sizeof(wav) - 1);
+    rewind(f);
+    WavInfo info;
+    assert(wav_open(f, &info));
+    assert(info.rate == 44100 && info.channels == 2 && info.bits == 16 && info.length == 8);
+    assert(fgetc(f) == 1);
+    rewind(f);
+    fputc('X', f);
+    rewind(f);
+    assert(!wav_open(f, &info));
+    fclose(f);
+}
+
 int main(void)
 {
     test_catalog_extras();
     test_http();
+    test_sound();
     test_versions();
     test_urls();
     test_cia();

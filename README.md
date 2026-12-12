@@ -63,6 +63,13 @@ se guarda en `sdmc:/3ds/IkersHub/catalog.json`.
   código. Los archivos van a `SD:/3ds/IkersHub/received/` (puerto 8000).
 - Imágenes PNG, JPG y BMP: Y → Ver imagen.
 
+## Música y temas
+
+En *Ajustes*: **Tema** (Crema, Oscuro, Océano, Rosa, Bosque), **Música** (tres canciones propias o tus
+MP3/WAV de `SD:/3ds/IkersHub/music/`), volumen y sonidos de botones. Para que suene, la consola
+necesita el firmware DSP: Rosalina (L + abajo + SELECT) → *Miscellaneous options* → *Dump DSP
+firmware*. El MP3 se lee con [dr_mp3](https://github.com/mackron/dr_libs) (dominio público).
+
 ## Descargas
 
 Van a una cola en segundo plano: puedes seguir navegando. Si se corta la red o cierras la app,

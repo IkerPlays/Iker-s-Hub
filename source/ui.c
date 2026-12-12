@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "audio.h"
 #include "i18n.h"
 
 #include <time.h>
@@ -8,14 +9,14 @@
 #define LIST_Y 26
 #define TAB_Y 212
 
-#define BG_LIGHT   RGB(0xf6, 0xf0, 0xc2)
-#define BG_DARK    RGB(0xf0, 0xe4, 0x90)
-#define BTN_LIGHT  RGB(0xfd, 0xfc, 0xf4)
-#define BTN_DARK   RGB(0xde, 0xd9, 0xc3)
-#define BTN_EDGE   RGB(0xa8, 0xa1, 0x82)
-#define BTN_SHADOW RGB(0xc9, 0xbd, 0x6c)
-#define TAB_COLOR  RGB(0x6c, 0x69, 0x64)
-#define DOT_COLOR  RGB(0xc2, 0xb6, 0x74)
+#define BG_LIGHT   (g_theme->bgLight)
+#define BG_DARK    (g_theme->bgDark)
+#define BTN_LIGHT  (g_theme->btnLight)
+#define BTN_DARK   (g_theme->btnDark)
+#define BTN_EDGE   (g_theme->btnEdge)
+#define BTN_SHADOW (g_theme->btnShadow)
+#define TAB_COLOR  (g_theme->tab)
+#define DOT_COLOR  (g_theme->dot)
 
 static C3D_RenderTarget *topTarget, *bottomTarget;
 static C2D_TextBuf textBuf, measureBuf;
@@ -70,6 +71,7 @@ void ui_toast(const char *text)
 {
     snprintf(toast, sizeof(toast), "%s", text);
     toastUntil = osGetTime() + 4000;
+    audio_sfx(SFX_DONE);
 }
 
 void ui_end(void) { C3D_FrameEnd(0); }
@@ -189,7 +191,8 @@ static void background(float width)
     C2D_SceneBegin(width > 320 ? topTarget : bottomTarget);
     gradient(0, 0, width, 240, BG_LIGHT, BG_DARK);
     /* soft bubbles in the corners */
-    u32 bubble = C2D_Color32(0xff, 0xff, 0xff, 0x38);
+    /* faint on the dark theme */
+    u32 bubble = C2D_Color32(0xff, 0xff, 0xff, (g_theme->bgLight & 0xff) < 0x80 ? 0x0c : 0x38);
     C2D_DrawCircleSolid(width - 18, 206, 0.5f, 46, bubble);
     C2D_DrawCircleSolid(width - 70, 232, 0.5f, 22, bubble);
     C2D_DrawCircleSolid(16, 52, 0.5f, 28, bubble);
@@ -427,6 +430,13 @@ static void list_draw(UiList *l)
     ui_end();
 }
 
+/* the sound of leaving a screen or going into something */
+static u32 pressed(u32 key)
+{
+    audio_sfx(key == KEY_B ? SFX_BACK : SFX_SELECT);
+    return key;
+}
+
 u32 ui_list_run(UiList *l)
 {
     list_clamp(l);
@@ -436,6 +446,7 @@ u32 ui_list_run(UiList *l)
         hidScanInput();
         u32 down = hidKeysDown();
         u32 repeat = hidKeysDownRepeat();
+        int before = l->sel;
         if (l->count) {
             if (repeat & KEY_DOWN) l->sel = (l->sel + 1) % l->count;
             if (repeat & KEY_UP) l->sel = (l->sel + l->count - 1) % l->count;
@@ -443,24 +454,26 @@ u32 ui_list_run(UiList *l)
             if (repeat & KEY_LEFT) l->sel -= ROWS;
             list_clamp(l);
         }
+        if (l->sel != before) audio_sfx(SFX_MOVE);
         int tab = ui_tab_touched(down);
-        if (tab == 1) return KEY_B;
-        if (tab == 2 && l->action) return KEY_Y;
+        if (tab == 1) return pressed(KEY_B);
+        if (tab == 2 && l->action) return pressed(KEY_Y);
         if (ui_touched(down, 0, LIST_Y, 320, ROWS * ROW_H)) {
             touchPosition touch;
             hidTouchRead(&touch);
             int index = l->scroll + (touch.py - LIST_Y) / ROW_H;
             if (index < l->count) {
-                if (index == l->sel) return KEY_A;
+                if (index == l->sel) return pressed(KEY_A);
                 l->sel = index;
+                audio_sfx(SFX_MOVE);
             }
         }
-        if ((down & KEY_A) && l->count) return KEY_A;
-        if (down & KEY_B) return KEY_B;
-        if (down & KEY_X) return KEY_X;
-        if (down & KEY_Y) return KEY_Y;
-        if (down & KEY_SELECT) return KEY_SELECT;
-        if (down & KEY_START) return KEY_START;
+        if ((down & KEY_A) && l->count) return pressed(KEY_A);
+        if (down & KEY_B) return pressed(KEY_B);
+        if (down & KEY_X) return pressed(KEY_X);
+        if (down & KEY_Y) return pressed(KEY_Y);
+        if (down & KEY_SELECT) return pressed(KEY_SELECT);
+        if (down & KEY_START) return pressed(KEY_START);
     }
     return 0;
 }
@@ -544,23 +557,33 @@ int ui_grid(UiGrid *g)
 
         hidScanInput();
         u32 down = hidKeysDown(), repeat = hidKeysDownRepeat();
+        int before = g->sel;
         if (repeat & KEY_RIGHT) g->sel = (g->sel + 1) % g->count;
         if (repeat & KEY_LEFT) g->sel = (g->sel + g->count - 1) % g->count;
         if ((repeat & KEY_DOWN) && g->sel + columns < g->count) g->sel += columns;
         else if ((repeat & KEY_DOWN) && g->sel / columns < (g->count - 1) / columns) g->sel = g->count - 1;
         if ((repeat & KEY_UP) && g->sel >= columns) g->sel -= columns;
+        if (g->sel != before) audio_sfx(SFX_MOVE);
         for (int i = 0; i < g->count; i++) {
             float x, y, w, h;
             cell(g->count, i, &x, &y, &w, &h);
             if (ui_touched(down, x, y, w, h)) {
                 g->sel = i;
+                audio_sfx(SFX_SELECT);
                 return i;
             }
         }
-        if (down & KEY_A) return g->sel;
+        if (down & KEY_A) {
+            audio_sfx(SFX_SELECT);
+            return g->sel;
+        }
         if (g->exitLabel) {
-            if ((down & KEY_START) || ui_touched(down, 20, TAB_Y, 280, 28)) return -1;
+            if ((down & KEY_START) || ui_touched(down, 20, TAB_Y, 280, 28)) {
+                audio_sfx(SFX_BACK);
+                return -1;
+            }
         } else if ((down & KEY_B) || ui_tab_touched(down) == 1) {
+            audio_sfx(SFX_BACK);
             return -1;
         }
     }
@@ -605,9 +628,12 @@ u32 ui_dialog(const char *title, const char *text, const char *a, const char *y,
         u32 down = hidKeysDown();
         for (int i = 0; i < count; i++)
             if ((down & options[i].key) || ui_touched(down, 40, options[i].y, 240, 36))
-                return options[i].key;
+                return pressed(options[i].key);
         /* without a "no" button, B answers like the first one */
-        if (!b && (down & KEY_B)) return KEY_A;
+        if (!b && (down & KEY_B)) {
+            audio_sfx(SFX_BACK);
+            return KEY_A;
+        }
     }
     return 0;
 }
@@ -624,6 +650,7 @@ void ui_message(const char *title, const char *text)
 
 void ui_error(const char *text)
 {
+    audio_sfx(SFX_ERROR);
     ui_message(tr(STR_ERROR), text);
 }
 

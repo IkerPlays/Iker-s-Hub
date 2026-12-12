@@ -1,6 +1,7 @@
 #include "config.h"
 #include "core/util.h"
 #include "i18n.h"
+#include "theme.h"
 
 #include <strings.h>
 #include <sys/stat.h>
@@ -64,6 +65,10 @@ void config_load(void)
     g_config.deleteCia = true;
     g_config.devbuilds = strstr(APP_VERSION, "-dev") != NULL;
     g_config.refresh = 5;
+    g_config.theme = 0;
+    snprintf(g_config.music, sizeof(g_config.music), "tune:0");
+    g_config.musicVolume = 70;
+    g_config.sounds = true;
     snprintf(g_config.server, sizeof(g_config.server), "%s", DEFAULT_SERVER);
 
     char *text = read_file_text(CONFIG_PATH, 16384);
@@ -79,12 +84,21 @@ void config_load(void)
         if (cJSON_IsBool(v)) g_config.devbuilds = cJSON_IsTrue(v);
         v = cJSON_GetObjectItemCaseSensitive(root, "refresh");
         if (cJSON_IsNumber(v) && v->valueint >= 0 && v->valueint <= 3600) g_config.refresh = v->valueint;
+        v = cJSON_GetObjectItemCaseSensitive(root, "theme");
+        if (cJSON_IsNumber(v) && v->valueint >= 0 && v->valueint < THEME_COUNT) g_config.theme = v->valueint;
+        const char *music = json_text(root, "music");
+        if (music[0]) utf8_copy(g_config.music, sizeof(g_config.music), music);
+        v = cJSON_GetObjectItemCaseSensitive(root, "musicVolume");
+        if (cJSON_IsNumber(v) && v->valueint >= 0 && v->valueint <= 100) g_config.musicVolume = v->valueint;
+        v = cJSON_GetObjectItemCaseSensitive(root, "sounds");
+        if (cJSON_IsBool(v)) g_config.sounds = cJSON_IsTrue(v);
         const char *server = json_text(root, "server");
         if (url_is_http(server)) utf8_copy(g_config.server, sizeof(g_config.server), server);
     }
     cJSON_Delete(root);
     free(text);
     i18n_set(g_config.lang);
+    theme_set(g_config.theme);
 }
 
 void config_save(void)
@@ -92,6 +106,10 @@ void config_save(void)
     cJSON *root = cJSON_CreateObject();
     cJSON_AddNumberToObject(root, "lang", g_config.lang);
     cJSON_AddBoolToObject(root, "checkOnStart", g_config.checkOnStart);
+    cJSON_AddNumberToObject(root, "theme", g_config.theme);
+    cJSON_AddStringToObject(root, "music", g_config.music);
+    cJSON_AddNumberToObject(root, "musicVolume", g_config.musicVolume);
+    cJSON_AddBoolToObject(root, "sounds", g_config.sounds);
     cJSON_AddBoolToObject(root, "deleteCia", g_config.deleteCia);
     cJSON_AddBoolToObject(root, "devbuilds", g_config.devbuilds);
     cJSON_AddNumberToObject(root, "refresh", g_config.refresh);
