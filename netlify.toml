@@ -9,9 +9,12 @@
     X-Frame-Options = "DENY"
     Referrer-Policy = "strict-origin-when-cross-origin"
 
-# pictures of the catalog, resized for the console; only from GitHub
+# pictures of the catalog, resized for the console; only from the code forges
 [images]
   remote_images = [
     "https://github\\.com/.*",
     "https://[a-z0-9-]+\\.githubusercontent\\.com/.*",
+    "https://gitlab\\.com/.*",
+    "https://codeberg\\.org/.*",
+    "https://gitea\\.com/.*",
   ]

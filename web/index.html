@@ -54,8 +54,8 @@
             <option value="app">App</option>
           </select>
         </label>
-        <label>Repositorio de GitHub (usuario/repo)
-          <input name="github_repo" maxlength="140" placeholder="IkerPlays/MiJuego">
+        <label>Repositorio: usuario/repo de GitHub, o enlace de GitLab, Codeberg o Gitea
+          <input name="github_repo" maxlength="200" placeholder="IkerPlays/MiJuego o gitlab.com/usuario/juego">
         </label>
         <p class="hint">Con repositorio se rellenan solos el nombre, el autor, la descripción y la versión. Los .cia/.3dsx salen de su último release, y las 3DS avisan de cada actualización.</p>
         <p class="hint" id="repo-note" role="status"></p>
@@ -65,8 +65,8 @@
         <label>Enlace al .cia (si no hay repositorio) <input name="cia_url" type="url" maxlength="700"></label>
         <label>Enlace al .3dsx (opcional) <input name="dsx_url" type="url" maxlength="700"></label>
         <label>Versión (si no hay repositorio) <input name="version" maxlength="40" placeholder="1.0"></label>
-        <label>Icono (enlace a un PNG o JPG en GitHub) <input name="icon_url" type="url" maxlength="500"></label>
-        <label>Capturas (hasta 4 enlaces de GitHub, uno por línea) <textarea name="screenshots" rows="3"></textarea></label>
+        <label>Icono (enlace a un PNG o JPG en GitHub, GitLab, Codeberg o Gitea) <input name="icon_url" type="url" maxlength="500"></label>
+        <label>Capturas (hasta 4 enlaces, uno por línea) <textarea name="screenshots" rows="3"></textarea></label>
         <p class="hint">Si los dejas vacíos se usan las imágenes del release que se llamen icon… y screenshot…</p>
         <label class="check" id="official-row" hidden><input name="official" type="checkbox"> Mostrar en Iker's</label>
         <div class="row">

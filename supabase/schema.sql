@@ -11,7 +11,7 @@ create table if not exists public.items (
   name        text not null check (char_length(name) between 1 and 60),
   author      text not null check (char_length(author) between 1 and 40),
   description text not null default '' check (char_length(description) <= 600),
-  github_repo text check (github_repo ~ '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' and char_length(github_repo) <= 140),
+  github_repo text check (char_length(github_repo) <= 140),
   cia_url     text check (cia_url ~ '^https://[^[:space:]]+$' and char_length(cia_url) <= 700),
   dsx_url     text check (dsx_url ~ '^https://[^[:space:]]+$' and char_length(dsx_url) <= 700),
   version     text not null default '' check (char_length(version) <= 40),
@@ -29,7 +29,7 @@ create table if not exists public.submissions (
   name         text not null check (char_length(name) between 1 and 60),
   author       text not null check (char_length(author) between 1 and 40),
   description  text not null default '' check (char_length(description) <= 600),
-  github_repo  text check (github_repo ~ '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' and char_length(github_repo) <= 140),
+  github_repo  text check (char_length(github_repo) <= 140),
   cia_url      text check (cia_url ~ '^https://[^[:space:]]+$' and char_length(cia_url) <= 700),
   dsx_url      text check (dsx_url ~ '^https://[^[:space:]]+$' and char_length(dsx_url) <= 700),
   version      text not null default '' check (char_length(version) <= 40),
@@ -57,15 +57,25 @@ alter table public.submissions
   add column if not exists reject_reason text,
   add column if not exists updated_at    timestamptz not null default now();
 
--- Images have to live on GitHub: the web resizes them for the 3DS and must not
--- become a proxy for any address.
+-- A repository is "user/repo" on GitHub, or "host/path" on the other forges.
+alter table public.items drop constraint if exists items_github_repo_check;
+alter table public.items drop constraint if exists items_repo;
+alter table public.items add constraint items_repo check (
+  github_repo ~ '^([A-Za-z0-9_-]+/[A-Za-z0-9_.-]+|gitlab\.com(/[A-Za-z0-9_.-]+){2,}|(codeberg\.org|gitea\.com)/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$');
+alter table public.submissions drop constraint if exists submissions_github_repo_check;
+alter table public.submissions drop constraint if exists submissions_repo;
+alter table public.submissions add constraint submissions_repo check (
+  github_repo ~ '^([A-Za-z0-9_-]+/[A-Za-z0-9_.-]+|gitlab\.com(/[A-Za-z0-9_.-]+){2,}|(codeberg\.org|gitea\.com)/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$');
+
+-- Images have to live on a code forge: the web resizes them for the 3DS and must
+-- not become a proxy for any address.
 create or replace function public.github_images(urls text[])
 returns boolean language sql immutable set search_path = ''
 as $$
   select coalesce(array_length(urls, 1), 0) <= 4 and not exists (
     select 1 from unnest(urls) as u
     where u is null or char_length(u) > 500
-       or u !~ '^https://(github\.com|[a-z0-9-]+\.githubusercontent\.com)/[^[:space:]]+$')
+       or u !~ '^https://(github\.com|[a-z0-9-]+\.githubusercontent\.com|gitlab\.com|codeberg\.org|gitea\.com)/[^[:space:]]+$')
 $$;
 
 alter table public.items drop constraint if exists items_images;

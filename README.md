@@ -62,10 +62,16 @@ Se descarga en segundo plano al abrir la app y al volver a ella. La última copi
 Van a una cola en segundo plano: puedes seguir navegando. Si se corta la red o cierras la app,
 siguen por donde iban. Si ya tienes el juego, se sobrescribe.
 
+## Repositorios
+
+Valen GitHub (`usuario/repo` o enlace), GitLab, Codeberg y Gitea (enlace). La versión, las
+descargas y las novedades salen del último release. En GitLab, los `.cia` y `.3dsx` tienen que
+estar como enlaces del release (*Release assets*).
+
 ## Iconos, capturas y novedades
 
 - Iconos y capturas: rellena los campos al proponer, o sube al release de GitHub archivos
-  llamados `icon*.png` y `screenshot*.png`. Solo valen imágenes alojadas en GitHub.
+  llamados `icon*.png` y `screenshot*.png`. Solo valen imágenes alojadas en esas cuatro webs.
 - Novedades: salen del texto del último release.
 
 ## Partidas guardadas

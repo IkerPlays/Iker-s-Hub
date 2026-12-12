@@ -1,4 +1,5 @@
 // Checks a proposal and writes the text of its GitHub issue.
+import { PICTURE_URL, cleanRepo } from "../../web/forges.js";
 
 const LIMITS = { name: 60, author: 40, description: 600, github_repo: 140, cia_url: 700, dsx_url: 700, version: 40 };
 
@@ -9,24 +10,24 @@ export function cleanSubmission(input) {
     row[name] = text(name);
     if (row[name].length > LIMITS[name]) return { error: `El campo ${name} es demasiado largo.` };
   }
-  row.github_repo = row.github_repo.replace(/^https:\/\/github\.com\//i, "").replace(/(\.git)?\/*$/, "");
   if (!["game", "app"].includes(row.type)) return { error: "Tipo no válido." };
   if (!row.name || !row.author) return { error: "Faltan el nombre o el autor." };
-  if (row.github_repo && !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(row.github_repo))
-    return { error: "El repositorio tiene que ser usuario/repo." };
+  if (row.github_repo) {
+    row.github_repo = cleanRepo(row.github_repo);
+    if (!row.github_repo) return { error: "Pon un repositorio de GitHub (usuario/repo) o un enlace de GitLab, Codeberg o Gitea." };
+  }
   for (const name of ["cia_url", "dsx_url"])
     if (row[name] && !/^https:\/\/\S+$/.test(row[name])) return { error: "Los enlaces tienen que empezar por https://" };
-  if (!row.github_repo && !row.cia_url && !row.dsx_url) return { error: "Pon un repositorio de GitHub o un enlace." };
+  if (!row.github_repo && !row.cia_url && !row.dsx_url) return { error: "Pon un repositorio o un enlace de descarga." };
   for (const name of ["github_repo", "cia_url", "dsx_url"]) row[name] ||= null;
 
-  const picture = /^https:\/\/(github\.com|[a-z0-9-]+\.githubusercontent\.com)\/\S+$/;
   const icon = text("icon_url");
   const shots = (Array.isArray(input.screenshots) ? input.screenshots : [])
     .filter((value) => typeof value === "string" && value.trim())
     .map((value) => value.trim());
   if (shots.length > 4) return { error: "Como mucho 4 capturas." };
-  if ([icon, ...shots].some((value) => value && (value.length > 500 || !picture.test(value))))
-    return { error: "El icono y las capturas tienen que estar en GitHub (repositorio o release)." };
+  if ([icon, ...shots].some((value) => value && (value.length > 500 || !PICTURE_URL.test(value))))
+    return { error: "El icono y las capturas tienen que estar en GitHub, GitLab, Codeberg o Gitea." };
   row.icon_url = icon || null;
   row.screenshots = shots;
 

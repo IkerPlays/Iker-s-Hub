@@ -1,12 +1,13 @@
 // Turns database rows into the catalog the 3DS reads, taking version and
-// downloads from each project's latest GitHub release.
+// downloads from each project's latest release (GitHub, GitLab, Codeberg, Gitea).
+import { PICTURE_URL, normalizeRelease, parseRepo, releaseApi } from "../../web/forges.js";
 
 const CACHE_MS = 10 * 60 * 1000;
 const releases = new Map(); // repo -> { at, value }
 
 // Netlify resizes the picture, so the console never downloads a big one.
 export function thumbnail(origin, url, width, height, fit) {
-  if (!/^https:\/\/(github\.com|[a-z0-9-]+\.githubusercontent\.com)\/\S+$/.test(url || "")) return "";
+  if (!PICTURE_URL.test(url || "")) return "";
   const query = new URLSearchParams({ url, w: String(width), h: String(height), fit, fm: "png" });
   return `${origin}/.netlify/images?${query}`;
 }
@@ -40,15 +41,16 @@ export async function latestRelease(repo, { fetch, token, now = Date.now() }) {
   const cached = releases.get(repo);
   if (cached && now - cached.at < CACHE_MS) return cached.value;
   try {
-    const headers = { "User-Agent": "IkersHub", Accept: "application/vnd.github+json" };
-    if (token) headers.Authorization = `Bearer ${token}`;
-    const response = await fetch(`https://api.github.com/repos/${repo}/releases/latest`, {
+    const headers = { "User-Agent": "IkersHub", Accept: "application/json" };
+    // the token is GitHub's: it never goes anywhere else
+    if (token && parseRepo(repo).kind === "github") headers.Authorization = `Bearer ${token}`;
+    const response = await fetch(releaseApi(repo), {
       headers,
       signal: AbortSignal.timeout(5000),
     });
     let value = null; // 404: the repository has no release yet
-    if (response.ok) value = await response.json();
-    else if (response.status !== 404) throw new Error(`GitHub ${response.status}`);
+    if (response.ok) value = normalizeRelease(repo, await response.json());
+    else if (response.status !== 404) throw new Error(`${parseRepo(repo).name} ${response.status}`);
     releases.set(repo, { at: now, value });
     return value;
   } catch {
@@ -66,7 +68,7 @@ export function toItem(row, release, origin = "") {
       downloads.push({ format, url: fallback, size: 0 });
     }
   }
-  // With a repository, only GitHub says what the version is. Guessing when it
+  // With a repository, only its releases say what the version is. Guessing when it
   // cannot be reached would show false "new update" pop-ups.
   const version = row.github_repo ? release?.tag_name || "" : row.version || "";
   // what was set on the web wins; otherwise pictures attached to the release

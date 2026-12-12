@@ -29,7 +29,12 @@ export default async (request) => {
     const body = await response.json().catch(() => null);
     return { ok: response.ok, status: response.status, body };
   };
-  const failed = (answer) => json({ error: answer.body?.message || `Supabase ${answer.status}` }, 400);
+  const failed = (answer) => {
+    const message = answer.body?.message || `Supabase ${answer.status}`;
+    // the old rule only knew GitHub and names itself in the error
+    const old = /github_repo_check/.test(message);
+    return json({ error: old ? "La base de datos está sin actualizar: vuelve a ejecutar supabase/schema.sql." : message }, 400);
+  };
 
   // with an id, an existing proposal is being corrected instead of a new one sent
   let existing = null;

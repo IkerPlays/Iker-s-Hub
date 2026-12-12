@@ -1,3 +1,5 @@
+import { PICTURE_URL, cleanRepo, lookupRepo, parseRepo } from "./forges.js";
+
 const $ = (selector) => document.querySelector(selector);
 
 // Everything from the database is added as text, never as HTML.
@@ -98,7 +100,8 @@ function itemPage(item) {
   const buttons = downloadButtons(item);
   buttons.append(el("button", { textContent: "Compartir", onclick: () => share(item) }));
   if (item.repo) {
-    buttons.append(el("a", { href: `https://github.com/${item.repo}`, textContent: "GitHub", rel: "noopener" }));
+    const { web, name } = parseRepo(item.repo);
+    buttons.append(el("a", { href: web, textContent: name, rel: "noopener" }));
   }
   const cia = item.downloads.find((download) => download.format === "cia");
   let qr = null;
@@ -214,7 +217,7 @@ async function api(path, body) {
   return result;
 }
 
-// What GitHub knows about the repository fills the form. Anything the person
+// What the repository says about itself fills the form. Anything the person
 // wrote themselves is never replaced.
 const description = form.elements.description;
 const ASK_DESCRIPTION = "Este repositorio no tiene descripción: escribe una.";
@@ -222,35 +225,19 @@ const AUTOMATIC = ["name", "author", "description", "version"];
 let filled = {}; // what was put there automatically
 let lookup = { repo: "", answer: null };
 
-const repoName = () =>
-  form.elements.github_repo.value.trim().replace(/^https:\/\/github\.com\//i, "").replace(/(\.git)?\/*$/, "");
+const repoName = () => cleanRepo(form.elements.github_repo.value);
 
-async function askGitHub(repo) {
-  const found = await fetch(`https://api.github.com/repos/${repo}`);
-  if (!found.ok) return null;
-  const data = await found.json();
-  const info = {
-    name: data.name.replace(/[-_]+/g, " ").trim(),
-    author: data.owner.login,
-    description: String(data.description || "").trim(),
-    version: "",
-    files: null, // null = not known
-  };
-  const release = await fetch(`https://api.github.com/repos/${repo}/releases/latest`).catch(() => null);
-  if (release?.ok) {
-    const latest = await release.json();
-    info.version = latest.tag_name;
-    info.files = latest.assets.map((asset) => asset.name).filter((name) => /\.(cia|3dsx)$/i.test(name));
-  } else if (release?.status === 404) {
-    info.files = [];
-  }
-  return info;
+// GitHub answers the browser; the others are asked through the server.
+async function askForge(repo) {
+  if (parseRepo(repo).kind === "github") return lookupRepo(repo);
+  const response = await fetch(`/api/repo?repo=${encodeURIComponent(repo)}`);
+  return response.ok ? response.json() : null;
 }
 
-// null = GitHub could not say (wrong name, private, too many requests)
+// null = it could not say (wrong name, private, too many requests)
 function repoInfo(repo) {
   if (repo !== lookup.repo || !lookup.answer) {
-    const answer = askGitHub(repo).catch(() => null);
+    const answer = askForge(repo).catch(() => null);
     lookup = { repo, answer };
     answer.then((info) => {
       if (!info && lookup.answer === answer) lookup.answer = null; // ask again next time
@@ -279,9 +266,9 @@ async function fillFromRepo() {
     if (filled[name] !== undefined && field.value === filled[name]) field.value = "";
   }
   clearFilled();
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return null;
+  if (!repo) return null;
   const info = await repoInfo(repo);
-  // the repository may have changed while GitHub answered
+  // the repository may have changed while it answered
   if (!info || repo !== repoName()) return info;
   for (const name of AUTOMATIC) {
     const field = form.elements[name];
@@ -394,7 +381,7 @@ function proposal(row) {
   review("Aceptar", true);
   review("Rechazar", false);
   actions.append(editButton(row));
-  const links = [row.github_repo && `https://github.com/${row.github_repo}`, row.cia_url, row.dsx_url,
+  const links = [row.github_repo && parseRepo(row.github_repo).web, row.cia_url, row.dsx_url,
     row.icon_url, ...(row.screenshots || [])].filter(Boolean);
   return describe(row,
     row.target_item && el("p", { textContent: "Es un cambio a algo ya publicado." }),
@@ -487,7 +474,7 @@ async function setUser(next) {
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  // sent before GitHub answered: wait for it
+  // sent before the repository answered: wait for it
   if (!description.value.trim() && repoName()) {
     const info = await fillFromRepo();
     if (info && !description.value.trim()) {
@@ -497,13 +484,15 @@ form.addEventListener("submit", async (event) => {
   }
   const data = new FormData(form);
   const row = Object.fromEntries(FIELDS.map((name) => [name, String(data.get(name) || "").trim()]));
-  row.github_repo = row.github_repo.replace(/^https:\/\/github\.com\//i, "").replace(/(\.git)?\/*$/, "");
-  if (!row.github_repo && !row.cia_url && !row.dsx_url) return notice("Pon un repositorio de GitHub o un enlace.");
+  if (row.github_repo && !cleanRepo(row.github_repo))
+    return notice("Pon un repositorio de GitHub (usuario/repo) o un enlace de GitLab, Codeberg o Gitea.");
+  row.github_repo = cleanRepo(row.github_repo);
+  if (!row.github_repo && !row.cia_url && !row.dsx_url) return notice("Pon un repositorio o un enlace de descarga.");
   row.screenshots = String(data.get("screenshots") || "").split(/\s+/).filter(Boolean);
   const images = [row.icon_url, ...row.screenshots].filter(Boolean);
   if (row.screenshots.length > 4) return notice("Como mucho 4 capturas.");
-  if (images.some((url) => !/^https:\/\/(github\.com|[a-z0-9-]+\.githubusercontent\.com)\/\S+$/.test(url)))
-    return notice("El icono y las capturas tienen que estar en GitHub.");
+  if (images.some((url) => !PICTURE_URL.test(url)))
+    return notice("El icono y las capturas tienen que estar en GitHub, GitLab, Codeberg o Gitea.");
   const button = $("#send");
   button.disabled = true;
   let message = null;
