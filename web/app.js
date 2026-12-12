@@ -117,11 +117,53 @@ async function api(path, body) {
   return result;
 }
 
+// The repository's own description fills the field, unless the person wrote one.
+const description = form.elements.description;
+const ASK_DESCRIPTION = "Este repositorio no tiene descripción: escribe una.";
+let filled = ""; // what was put there automatically
+let lookup = { repo: "", answer: null };
+
+const repoName = () =>
+  form.elements.github_repo.value.trim().replace(/^https:\/\/github\.com\//i, "").replace(/(\.git)?\/*$/, "");
+
+// null = GitHub could not say (wrong name, private, too many requests)
+function repoDescription(repo) {
+  if (repo !== lookup.repo || !lookup.answer) {
+    const answer = fetch(`https://api.github.com/repos/${repo}`)
+      .then(async (response) => (response.ok ? String((await response.json()).description || "").trim() : null))
+      .catch(() => null);
+    lookup = { repo, answer };
+    answer.then((text) => {
+      if (text === null && lookup.answer === answer) lookup.answer = null; // ask again next time
+    });
+  }
+  return lookup.answer;
+}
+
+async function fillDescription() {
+  const repo = repoName();
+  const own = description.value.trim() && description.value !== filled;
+  description.placeholder = "";
+  if (own) return null;
+  if (description.value === filled) description.value = "";
+  filled = "";
+  if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return null;
+  const text = await repoDescription(repo);
+  // the repository or the text may have changed while GitHub answered
+  if (repo !== repoName() || description.value) return text;
+  if (text) description.value = filled = text.slice(0, description.maxLength);
+  else if (text === "") description.placeholder = ASK_DESCRIPTION;
+  return text;
+}
+form.elements.github_repo.addEventListener("change", fillDescription);
+
 const formTitle = () => (isAdmin ? "Publicar un juego o app" : "Proponer un juego o app");
 
 function resetForm() {
   editing = null;
   form.reset();
+  filled = "";
+  description.placeholder = "";
   $("#cancel-edit").hidden = true;
   $("#form-title").textContent = formTitle();
   $("#send").textContent = isAdmin ? "Publicar" : "Enviar propuesta";
@@ -131,6 +173,8 @@ $("#cancel-edit").addEventListener("click", resetForm);
 function edit(row) {
   show("submit");
   editing = row.id;
+  filled = "";
+  description.placeholder = "";
   for (const name of FIELDS) form.elements[name].value = row[name] ?? "";
   form.elements.official.checked = row.official;
   $("#cancel-edit").hidden = false;
@@ -250,6 +294,14 @@ async function setUser(next) {
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
+  // sent before GitHub answered: wait for it
+  if (!description.value.trim() && repoName()) {
+    const found = await fillDescription();
+    if (found === "" && !description.value.trim()) {
+      description.focus();
+      return notice(ASK_DESCRIPTION);
+    }
+  }
   const data = new FormData(form);
   const row = Object.fromEntries(FIELDS.map((name) => [name, String(data.get(name) || "").trim()]));
   row.github_repo = row.github_repo.replace(/^https:\/\/github\.com\//i, "").replace(/(\.git)?\/*$/, "");
