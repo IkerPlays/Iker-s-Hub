@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { buildCatalog } from "../lib/catalog.mjs";
 import { publicKey } from "../lib/keys.mjs";
 
@@ -27,9 +28,14 @@ export default async (request) => {
     token: process.env.GITHUB_TOKEN,
     origin: new URL(request.url).origin,
   });
-  return json({ items }, 200, {
+  // the consoles ask every few seconds: the CDN answers most of those, and the
+  // tag saves sending a list they already have
+  const body = { items };
+  const tag = `"${createHash("sha1").update(JSON.stringify(body)).digest("base64url")}"`;
+  return json(body, 200, {
+    ETag: tag,
     "Cache-Control": "public, max-age=0, must-revalidate",
-    "Netlify-CDN-Cache-Control": "public, max-age=120, stale-while-revalidate=600, durable",
+    "Netlify-CDN-Cache-Control": "public, max-age=10, stale-while-revalidate=30, durable",
   });
 };
 

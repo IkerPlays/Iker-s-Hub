@@ -109,6 +109,7 @@ AccessControlInfo:
     - fs:USER
     - gsp::Gpu
     - hid:USER
+    - mcu::HWC
     - ndm:u
     - ptm:u
     - soc:U

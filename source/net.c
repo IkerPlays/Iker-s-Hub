@@ -36,8 +36,12 @@ bool net_init(void)
     return ready;
 }
 
+static CURL *kept; /* net_fetch_tagged's, so TLS is set up only once */
+
 void net_exit(void)
 {
+    if (kept) curl_easy_cleanup(kept);
+    kept = NULL;
     if (ready) curl_global_cleanup();
     if (sslReady) sslcExit();
     if (socReady) socExit();
@@ -419,6 +423,69 @@ bool net_fetch_quiet(const char *url, char **out, size_t *size, bool *interrupte
     *out = t.text;
     if (size) *size = t.length;
     return true;
+}
+
+typedef struct { char text[96]; } Tag;
+
+static size_t on_tag(char *data, size_t size, size_t count, void *user)
+{
+    Tag *tag = user;
+    size_t n = size * count;
+    if (n > 5 && !strncasecmp(data, "etag:", 5)) {
+        const char *from = data + 5, *end = data + n;
+        while (from < end && *from == ' ') from++;
+        while (end > from && (end[-1] == '\r' || end[-1] == '\n' || end[-1] == ' ')) end--;
+        /* one too long to keep is as good as none */
+        size_t length = (size_t)(end - from);
+        if (length < sizeof(tag->text)) {
+            memcpy(tag->text, from, length);
+            tag->text[length] = 0;
+        }
+    }
+    return n;
+}
+
+FetchResult net_fetch_tagged(const char *url, char *tag, size_t tagSize, char **out)
+{
+    Transfer t = { 0 };
+    char detail[CURL_ERROR_SIZE] = "", header[128];
+    Tag got = { "" };
+    *out = NULL;
+    if (!ready) return FETCH_FAILED;
+    if (!kept) kept = curl_easy_init();
+    else curl_easy_reset(kept); /* keeps the open connection */
+    if (!kept) return FETCH_FAILED;
+    configure(kept, url, &t, detail);
+    curl_easy_setopt(kept, CURLOPT_XFERINFOFUNCTION, on_quiet_progress);
+    curl_easy_setopt(kept, CURLOPT_HEADERFUNCTION, on_tag);
+    curl_easy_setopt(kept, CURLOPT_HEADERDATA, &got);
+    curl_easy_setopt(kept, CURLOPT_TIMEOUT, 30L);
+    struct curl_slist *headers = NULL;
+    if (tag[0]) {
+        snprintf(header, sizeof(header), "If-None-Match: %s", tag);
+        headers = curl_slist_append(NULL, header);
+        curl_easy_setopt(kept, CURLOPT_HTTPHEADER, headers);
+    }
+    __atomic_add_fetch(&quick, 1, __ATOMIC_SEQ_CST);
+    LightLock_Lock(&netLock);
+    CURLcode result = give_way() ? CURLE_ABORTED_BY_CALLBACK : curl_easy_perform(kept);
+    LightLock_Unlock(&netLock);
+    __atomic_sub_fetch(&quick, 1, __ATOMIC_SEQ_CST);
+    long status = 0;
+    curl_easy_getinfo(kept, CURLINFO_RESPONSE_CODE, &status);
+    curl_slist_free_all(headers);
+
+    if (result == CURLE_OK && status == 304) {
+        free(t.text);
+        return FETCH_SAME;
+    }
+    if (result != CURLE_OK || !t.text) {
+        free(t.text);
+        return result == CURLE_ABORTED_BY_CALLBACK ? FETCH_INTERRUPTED : FETCH_FAILED;
+    }
+    snprintf(tag, tagSize, "%s", got.text);
+    *out = t.text;
+    return FETCH_NEW;
 }
 
 void net_post_quiet(const char *url)

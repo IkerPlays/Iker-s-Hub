@@ -22,7 +22,9 @@ static C2D_TextBuf textBuf, measureBuf;
 static bool cancelRequested, cancelArmed;
 static u64 lastDraw, progressStart;
 static uint64_t progressLast;
-static u8 battery = 5;
+static u8 battery = 5;   /* the console's own five steps */
+static u8 percent;       /* from the MCU, when it answers */
+static bool mcu, percentKnown;
 static u64 batteryRead;
 static void (*activityText)(char *out, size_t size);
 static char toast[96];
@@ -39,10 +41,12 @@ void ui_init(void)
     textBuf = C2D_TextBufNew(8192);
     measureBuf = C2D_TextBufNew(2048);
     ptmuInit();
+    mcu = R_SUCCEEDED(mcuHwcInit());
 }
 
 void ui_exit(void)
 {
+    if (mcu) mcuHwcExit();
     ptmuExit();
     C2D_TextBufDelete(textBuf);
     C2D_TextBufDelete(measureBuf);
@@ -204,7 +208,21 @@ static void status_bar(void)
     else if (activityText) activityText(doing, sizeof(doing));
     if (doing[0]) {
         ui_icon(ICON_DOWNLOAD, 106, 9, 11, COL_ACCENT);
-        ui_text_fit(116, 2, 160, 0.4f, COL_ACCENT, doing);
+        ui_text_fit(116, 2, 132, 0.4f, COL_ACCENT, doing);
+    }
+
+    if (!batteryRead || osGetTime() - batteryRead > 5000) {
+        PTMU_GetBatteryLevel(&battery);
+        percentKnown = mcu && R_SUCCEEDED(MCUHWC_GetBatteryLevel(&percent));
+        if (percent > 100) percent = 100;
+        batteryRead = osGetTime();
+    }
+    float right = 364;
+    if (percentKnown) {
+        char level[8];
+        snprintf(level, sizeof(level), "%u%%", (unsigned)percent);
+        ui_text_right(right, 2, 0.42f, COL_TEXT, level);
+        right -= ui_text_width(level, 0.42f) + 8;
     }
 
     time_t now = time(NULL);
@@ -213,18 +231,18 @@ static void status_bar(void)
     if (t) {
         snprintf(clock, sizeof(clock), "%02d/%02d  %02d:%02d", t->tm_mday, t->tm_mon + 1, t->tm_hour,
                  t->tm_min);
-        ui_text_right(362, 2, 0.42f, COL_TEXT, clock);
+        ui_text_right(right, 2, 0.42f, COL_TEXT, clock);
     }
-    if (!batteryRead || osGetTime() - batteryRead > 5000) {
-        PTMU_GetBatteryLevel(&battery);
-        batteryRead = osGetTime();
-    }
+
     ui_round(368, 3, 26, 12, 2, COL_TEXT);
     ui_rect(394, 6, 3, 6, COL_TEXT);
     ui_rect(370, 5, 22, 8, BG_LIGHT);
-    int cells = battery > 4 ? 4 : battery ? battery : 1;
+    /* the icon agrees with the number when there is one */
+    int cells = percentKnown ? (percent + 24) / 25 : battery > 4 ? 4 : battery;
+    if (cells < 1) cells = 1;
+    bool low = percentKnown ? percent <= 20 : battery <= 1;
     for (int i = 0; i < cells; i++)
-        ui_rect(371 + i * 5.3f, 6, 4, 6, battery > 1 ? COL_GREEN : COL_RED);
+        ui_rect(371 + i * 5.3f, 6, 4, 6, low ? COL_RED : COL_GREEN);
 }
 
 void ui_top_plain(void) { background(400); }

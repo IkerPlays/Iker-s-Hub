@@ -13,6 +13,13 @@ void net_keep_awake(bool on);
 /* For background threads: no interface, and they give way (interrupted) when
    the app needs the network or is closing. size may be NULL. */
 bool net_fetch_quiet(const char *url, char **out, size_t *size, bool *interrupted);
+
+/* For something asked for again and again (the catalog): the connection stays
+   open, and nothing is sent back while the tag still matches. tag goes in with
+   the one already known ("" = none) and comes out with the new one. One thread
+   at a time. */
+typedef enum { FETCH_FAILED, FETCH_INTERRUPTED, FETCH_SAME, FETCH_NEW } FetchResult;
+FetchResult net_fetch_tagged(const char *url, char *tag, size_t tagSize, char **out);
 /* An empty POST whose answer does not matter. */
 void net_post_quiet(const char *url);
 

@@ -46,8 +46,10 @@ Las consolas solo reciben devbuilds con *Ajustes > Recibir devbuilds*.
 
 ## Catálogo
 
-Se descarga en segundo plano al abrir la app y al volver a ella. La última copia se guarda en
-`sdmc:/3ds/IkersHub/catalog.json`.
+Mientras estás en los menús, la app lo pide cada 5 segundos en segundo plano (se para mientras
+descargas). Si no ha cambiado no se vuelve a bajar. El servidor lo guarda 10 segundos, así que un
+cambio tarda unos segundos en verse; un release nuevo puede tardar hasta 10 minutos. La última copia
+se guarda en `sdmc:/3ds/IkersHub/catalog.json`.
 
 ## Controles
 
