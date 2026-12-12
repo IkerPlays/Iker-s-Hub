@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { normalizeRelease } from "../web/forges.js";
 import { chooseMedia, funding, readmeImages } from "../web/media.js";
-import { projectDetails } from "../netlify/lib/project.mjs";
+import { listVersions, projectDetails } from "../netlify/lib/project.mjs";
 import { buildCatalog, latestRelease, slugify } from "../netlify/lib/catalog.mjs";
 
 const BASE = "https://raw.githubusercontent.com/a/b/main/";
@@ -104,4 +104,16 @@ test("an unchanged GitHub release is not read again", async () => {
   assert.equal(second.tag_name, "v9");
   assert.equal(second, first);
   assert.deepEqual(asked, ["", '"x"']);
+});
+
+test("the versions of a project: what can be installed, written as the catalog does", async () => {
+  const release = (tag, names, extra = {}) => ({ tag_name: tag, published_at: "2026-05-06T10:00:00Z",
+    assets: names.map((name) => ({ name, browser_download_url: `https://github.com/a/b/releases/download/${tag}/${name}`, size: 7 })), ...extra });
+  const list = [release("v2", ["a.cia", "a.3dsx"]), release("v1.5", ["src.zip"]), release("v1", ["a.3dsx"]),
+    release("v3", ["a.cia"], { draft: true })];
+  const found = await listVersions("a/b", { fetch: async () => ({ ok: true, status: 200, json: async () => list }) });
+  assert.deepEqual(found.map((v) => v.version), ["v2", "v1"]);
+  assert.equal(found[0].date, "2026-05-06");
+  assert.deepEqual(found[0].downloads.map((d) => d.format), ["cia", "3dsx"]);
+  assert.equal(found[1].downloads[0].size, 7);
 });

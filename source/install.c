@@ -2,6 +2,7 @@
 #include "core/util.h"
 #include "i18n.h"
 #include "net.h"
+#include "saves.h"
 #include "ui.h"
 
 #define CHUNK (128 * 1024)
@@ -88,8 +89,13 @@ bool install_cia(const char *path, uint64_t *titleId)
         AM_TitleInfo info;
         if (R_SUCCEEDED(AM_GetTitleInfo(media, 1, &wanted, &info)) &&
             ui_confirm(tr(STR_INSTALLING), tr(STR_REINSTALL_Q))) {
-            code = AM_DeleteTitle(media, id);
-            if (R_SUCCEEDED(code)) result = write_cia(path, media, &code);
+            /* deleting takes the save with it: without a copy, nothing is touched */
+            if (media == MEDIATYPE_SD && save_keep(id, tr(STR_BEFORE_REINSTALL)) < 0) {
+                ui_error(tr(STR_NO_SPACE));
+            } else {
+                code = AM_DeleteTitle(media, id);
+                if (R_SUCCEEDED(code)) result = write_cia(path, media, &code);
+            }
         }
     }
     aptSetHomeAllowed(true);

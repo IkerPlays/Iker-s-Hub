@@ -24,11 +24,17 @@ static void home_top(void *ctx, int sel)
     ui_round(176, 50, 48, 48, 9, RGB(0xfa, 0xf7, 0xe8));
     ui_icon(ICON_GAME, 200, 74, 40, COL_ACCENT);
     ui_text_center(200, 108, 0.95f, COL_TEXT, "Iker's Hub");
-    ui_text_center(200, 142, 0.5f, COL_DIM, tr(STR_TAGLINE));
+    const char *featured = store_featured();
+    ui_text_center(200, featured ? 137 : 142, 0.5f, COL_DIM, tr(STR_TAGLINE));
     char free_[48], size[24];
     ui_format_size(fs_free_space(), size, sizeof(size));
     snprintf(free_, sizeof(free_), "%s: %s", tr(STR_FREE), size);
-    ui_text_center(200, 162, 0.44f, COL_DIM, free_);
+    ui_text_center(200, featured ? 153 : 162, 0.44f, COL_DIM, free_);
+    if (featured) {
+        char text[160];
+        snprintf(text, sizeof(text), "\xe2\x98\x85 %s: %s", tr(STR_FEATURED), featured);
+        ui_text_fit(32, 168, 336, 0.44f, COL_ACCENT, text);
+    }
     ui_dots(194);
     ui_text_right(384, 204, 0.55f, COL_TEXT, "Ver. " APP_VERSION);
     ui_text(16, 206, 0.45f, COL_DIM, "Iker's Studio");
@@ -51,6 +57,7 @@ int main(int argc, char **argv)
     mkdir(DOWNLOAD_DIR, 0777);
     config_load();
     installed_load();
+    favorites_load();
     if (!net_init()) ui_error("net_init");
 
     queue_start();
@@ -66,8 +73,8 @@ int main(int argc, char **argv)
         else snprintf(downloads, sizeof(downloads), "%s", tr(STR_DOWNLOADS));
         UiGrid grid = { .choices = { { tr(STR_GAMES), ICON_GAME }, { tr(STR_APPS), ICON_APPS },
                                      { tr(STR_FILE_MANAGER), ICON_FOLDER }, { downloads, ICON_DOWNLOAD },
-                                     { tr(STR_SETTINGS), ICON_GEAR } },
-                        .count = 5, .sel = sel, .exitLabel = tr(STR_EXIT), .top = home_top,
+                                     { tr(STR_SETTINGS), ICON_GEAR }, { tr(STR_FEATURED), ICON_STAR } },
+                        .count = store_featured() ? 6 : 5, .sel = sel, .exitLabel = tr(STR_EXIT), .top = home_top,
                         .idle = store_home_idle };
         int choice = ui_grid(&grid);
         if (choice == UI_GRID_IDLE) {
@@ -86,6 +93,7 @@ int main(int argc, char **argv)
         case 2: screen_file_manager(); break;
         case 3: screen_queue(); break;
         case 4: screen_settings(); break;
+        case 5: screen_featured(); break;
         }
     }
 

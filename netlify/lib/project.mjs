@@ -161,6 +161,31 @@ export async function projectDetails(repo, options) {
   };
 }
 
+// Newest first, as the console shows them. The version is written as the catalog
+// writes it, so both can be compared.
+export async function listVersions(repo, options) {
+  const { kind } = parseRepo(repo);
+  const list = await getJson(`${projectApi(repo)}/releases?${kind === "gitea" ? "limit" : "per_page"}=30`, repo, options);
+  const found = await Promise.all((list || [])
+    .filter((raw) => !raw.draft && !raw.upcoming_release)
+    .map(async (raw, i) => {
+      let release = normalizeRelease(repo, raw);
+      if (i < 10) release = await addSizes(repo, release, options);
+      const downloads = [];
+      for (const format of ["cia", "3dsx"]) {
+        const asset = release.assets?.find((a) => a.name?.toLowerCase().endsWith(`.${format}`));
+        const url = asset?.browser_download_url;
+        if (url?.startsWith("https://") && url.length < 768) downloads.push({ format, url, size: asset.size || 0 });
+      }
+      return {
+        version: String(release.tag_name || "").slice(0, 40),
+        date: String(release.published_at || "").slice(0, 10),
+        downloads,
+      };
+    }));
+  return found.filter((entry) => entry.version && entry.downloads.length);
+}
+
 // The profile of whoever owns the repository.
 export async function ownerProfile(repo, options) {
   const { kind, host, path, name } = parseRepo(repo);

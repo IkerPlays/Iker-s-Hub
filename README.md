@@ -93,6 +93,7 @@ Cada cosa tiene su dirección: `/juego/nombre`, `/app/nombre`, `/juegos`, `/apps
 La página de cada juego enseña todos los releases, el README y los datos del repositorio
 (estrellas, licencia, lenguajes, colaboradores). El botón de apoyar sale de `.github/FUNDING.yml`.
 Las valoraciones y los avisos de problemas necesitan cuenta; cada aviso abre un issue.
+El QR **Abrir en la 3DS** de cada ficha, escaneado con Iker's Hub, abre esa ficha en la consola.
 La web sale en el idioma del navegador (12 idiomas) y se puede cambiar arriba. El panel de
 administración está en español.
 

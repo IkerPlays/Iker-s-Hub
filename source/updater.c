@@ -49,6 +49,7 @@ static void update_cia(const Download *cia)
 
 #define STACK_SIZE (128 * 1024)
 #define RETRIES 3
+#define AGAIN_MS (30 * 60 * 1000) /* while the app stays open */
 
 /* "latest" skips pre-releases, so devbuilds need the full list */
 static const char *releases_url(void)
@@ -96,11 +97,27 @@ void self_update(bool quiet)
 
 /* ---- in the background ---- */
 
+static char mentioned[48];
+
+/* A newer version found while the app is in use: said once, without a pop-up. */
+static void mention(const char *json)
+{
+    char tag[48], text[128];
+    Download cia, dsx;
+    if (!release_parse(json, tag, sizeof(tag), &cia, &dsx)) return;
+    if (!(envIsHomebrew() ? &dsx : &cia)->url[0]) return;
+    if (version_compare(tag, APP_VERSION) <= 0 || !strcmp(tag, mentioned)) return;
+    snprintf(mentioned, sizeof(mentioned), "%s", tag);
+    snprintf(text, sizeof(text), "%s %s", tr(STR_APP_UPDATE_TOAST), tag);
+    ui_toast(text);
+}
+
 static Thread checker;
 static char *checkJson;
 static bool checkDone, checkInterrupted, checkWanted;
 static int checkFailures;
 static u64 checkAt;
+static bool later;        /* the first check is done: the next ones only mention it */
 
 static void check(void *arg)
 {
@@ -158,8 +175,18 @@ void update_check_poll(void)
         char *json = checkJson;
         checkJson = NULL;
         if (json) {
-            offer(json, true);
+            if (later) mention(json);
+            else {
+                offer(json, true);
+                /* already asked about: it is not mentioned again */
+                Download cia, dsx;
+                release_parse(json, mentioned, sizeof(mentioned), &cia, &dsx);
+            }
             free(json);
+            later = true;
+            checkFailures = 0;
+            checkWanted = true;
+            checkAt = osGetTime() + AGAIN_MS;
         } else if (checkInterrupted) {
             checkWanted = true;
             checkAt = osGetTime() + 500;

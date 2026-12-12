@@ -2,7 +2,9 @@
 #include "net.h"
 #include "ui.h"
 
+#include <dirent.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
@@ -151,6 +153,22 @@ void images_stop(void)
         worker = NULL;
     }
     for (int i = 0; i < SLOTS; i++) release(&slots[i]);
+}
+
+int images_clear_cache(void)
+{
+    DIR *dir = opendir(CACHE_DIR);
+    if (!dir) return 0;
+    int count = 0;
+    struct dirent *e;
+    while ((e = readdir(dir))) {
+        if (e->d_name[0] == '.') continue;
+        char path[PATH_LEN];
+        snprintf(path, sizeof(path), CACHE_DIR "/%s", e->d_name);
+        if (!unlink(path)) count++;
+    }
+    closedir(dir);
+    return count;
 }
 
 static int power_of_two(int n)

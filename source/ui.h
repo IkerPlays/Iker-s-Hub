@@ -108,6 +108,8 @@ int ui_grid(UiGrid *grid);
 
 /* Returns the chosen index, or -1. */
 int ui_menu(const char *title, const char *const *items, int count);
+/* the same, starting on a row */
+int ui_menu_at(const char *title, const char *const *items, int count, int sel);
 /* a, y, b label the buttons; NULL leaves one out. Returns the key, 0 = quit. */
 u32 ui_dialog(const char *title, const char *text, const char *a, const char *y, const char *b);
 void ui_message(const char *title, const char *text);

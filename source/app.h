@@ -18,6 +18,7 @@
 #define DOWNLOAD_DIR  APP_DIR "/downloads"
 #define CONFIG_PATH   APP_DIR "/config.json"
 #define INSTALLED_PATH APP_DIR "/installed.json"
+#define FAVORITES_PATH APP_DIR "/favorites.json"
 #define CA_BUNDLE     "romfs:/cacert.pem"
 #define PATH_LEN      1024
 #define URL_LEN       768
@@ -44,6 +45,11 @@ void store_refresh(bool announce); /* announce = show the pop-up when it arrives
 bool store_home_idle(void *ctx);   /* true when store_home has something to do */
 void store_home(void);
 void store_stop(void);
+/* The pick of the week: its name, or NULL; and its page. */
+const char *store_featured(void);
+void screen_featured(void);
+/* true when the link was a page of the catalog, and it has been shown */
+bool store_open_link(const char *url);
 void self_update(bool quiet);
 
 /* The same check in the background, when the app starts (updater.c). */

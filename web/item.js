@@ -1,6 +1,6 @@
 // The page of one game or app.
 import {
-  $, api, approval, authorPath, category, cover, day, el, favorites, icon, notice, number, picture, size, state, toggleFavorite,
+  $, itemPath, api, approval, authorPath, category, cover, day, el, favorites, icon, notice, number, picture, size, state, toggleFavorite,
 } from "./common.js";
 import { svg } from "./icons.js";
 import { t } from "./i18n.js";
@@ -76,6 +76,8 @@ function actions(item) {
       countDownload(item.id);
       showQr(item.name, cia.url, t("Iker's Hub → File Manager → Escanear QR"));
     } }, svg("qr"), t("QR")),
+    el("button", { onclick: () => showQr(item.name, location.origin + itemPath(item),
+      t("Escanéalo con Iker's Hub para abrir esta ficha en la 3DS")) }, svg("cube"), t("Abrir en la 3DS")),
     el("button", { onclick: () => share(item) }, svg("share"), t("Compartir")));
 }
 

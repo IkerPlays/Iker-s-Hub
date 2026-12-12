@@ -23,6 +23,11 @@ typedef struct {
     Download dsx;
     uint32_t count;   /* times downloaded */
     char updated[32]; /* ISO date, "" when unknown */
+    char slug[72];    /* the name in its web address */
+    char category[16];
+    bool featured;    /* the pick of the week */
+    bool hasRepo;     /* older releases can be asked for */
+    char skip[48];    /* set when an older version is chosen on purpose */
     /* on the heap, NULL when there is none */
     char *icon;
     char *shots[MAX_SHOTS];
@@ -36,6 +41,18 @@ typedef struct {
 
 bool catalog_parse(const char *json, Catalog *out);
 void catalog_free(Catalog *catalog);
+
+/* The list of /api/versions: every release with something to install. */
+#define MAX_VERSIONS 30
+
+typedef struct {
+    char version[48];
+    char date[12]; /* 2026-01-31 */
+    Download cia, dsx;
+} Version;
+
+/* how many were read; -1 if it is not such a list */
+int versions_parse(const char *json, Version *out, int max);
 /* A GitHub release, or a list of releases (the newest version wins):
    its tag plus the .cia and .3dsx assets. */
 bool release_parse(const char *json, char *tag, size_t tagSize, Download *cia, Download *dsx);

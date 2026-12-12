@@ -163,6 +163,15 @@ void save_backup(u64 titleId, const char *name)
     }
 }
 
+int save_keep(u64 titleId, const char *suffix)
+{
+    if (!mount(titleId)) return 0;
+    char path[PATH_LEN];
+    int result = snapshot(titleId, suffix, path, sizeof(path));
+    archiveUnmount(MOUNT);
+    return result;
+}
+
 typedef struct {
     char names[MAX_BACKUPS][64];
     int count;

@@ -7,6 +7,7 @@ typedef struct {
     bool checkOnStart;
     bool deleteCia;
     bool devbuilds;
+    int refresh; /* seconds between checks of the catalog; 0 = only on entering */
     char server[URL_LEN];
 } Config;
 
@@ -23,6 +24,7 @@ typedef struct {
     char format[8];
     uint64_t titleId;
     char path[256];
+    char skip[48]; /* the newer version that was turned down by choosing an older one */
 } Installed;
 
 void installed_load(void);
@@ -34,6 +36,10 @@ void installed_remove_title(uint64_t titleId);
 bool installed_path_taken(const char *path, const char *id);
 /* false when the title or file is no longer on the console */
 bool installed_present(const Installed *entry);
+
+void favorites_load(void);
+bool favorite_is(const char *id);
+void favorite_toggle(const char *id);
 
 /* Writes a file in one step: a temporary file, then a rename. */
 bool write_file_atomic(const char *path, const char *text);

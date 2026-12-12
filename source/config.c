@@ -63,6 +63,7 @@ void config_load(void)
     g_config.checkOnStart = true;
     g_config.deleteCia = true;
     g_config.devbuilds = strstr(APP_VERSION, "-dev") != NULL;
+    g_config.refresh = 5;
     snprintf(g_config.server, sizeof(g_config.server), "%s", DEFAULT_SERVER);
 
     char *text = read_file_text(CONFIG_PATH, 16384);
@@ -76,6 +77,8 @@ void config_load(void)
         if (cJSON_IsBool(v)) g_config.deleteCia = cJSON_IsTrue(v);
         v = cJSON_GetObjectItemCaseSensitive(root, "devbuilds");
         if (cJSON_IsBool(v)) g_config.devbuilds = cJSON_IsTrue(v);
+        v = cJSON_GetObjectItemCaseSensitive(root, "refresh");
+        if (cJSON_IsNumber(v) && v->valueint >= 0 && v->valueint <= 3600) g_config.refresh = v->valueint;
         const char *server = json_text(root, "server");
         if (url_is_http(server)) utf8_copy(g_config.server, sizeof(g_config.server), server);
     }
@@ -91,6 +94,7 @@ void config_save(void)
     cJSON_AddBoolToObject(root, "checkOnStart", g_config.checkOnStart);
     cJSON_AddBoolToObject(root, "deleteCia", g_config.deleteCia);
     cJSON_AddBoolToObject(root, "devbuilds", g_config.devbuilds);
+    cJSON_AddNumberToObject(root, "refresh", g_config.refresh);
     /* only a changed server is stored, so a new default reaches everyone else */
     if (strcmp(g_config.server, DEFAULT_SERVER))
         cJSON_AddStringToObject(root, "server", g_config.server);
@@ -114,6 +118,7 @@ static void installed_save(void)
         cJSON_AddStringToObject(o, "format", e->format);
         cJSON_AddStringToObject(o, "titleId", title);
         cJSON_AddStringToObject(o, "path", e->path);
+        if (e->skip[0]) cJSON_AddStringToObject(o, "skip", e->skip);
         cJSON_AddItemToArray(list, o);
     }
     char *text = cJSON_Print(list);
@@ -137,6 +142,7 @@ void installed_load(void)
         utf8_copy(e->version, sizeof(e->version), json_text(o, "version"));
         utf8_copy(e->format, sizeof(e->format), json_text(o, "format"));
         utf8_copy(e->path, sizeof(e->path), json_text(o, "path"));
+        utf8_copy(e->skip, sizeof(e->skip), json_text(o, "skip"));
         e->titleId = strtoull(json_text(o, "titleId"), NULL, 16);
         if (e->id[0]) installedCount++;
     }
@@ -191,6 +197,48 @@ bool installed_path_taken(const char *path, const char *id)
     for (int i = 0; i < installedCount; i++)
         if (strcmp(installed[i].id, id) && !strcasecmp(installed[i].path, path)) return true;
     return false;
+}
+
+#define MAX_FAVORITES 512
+
+static char favorites[MAX_FAVORITES][48];
+static int favoriteCount;
+
+void favorites_load(void)
+{
+    favoriteCount = 0;
+    char *text = read_file_text(FAVORITES_PATH, 64 * 1024);
+    cJSON *list = text ? cJSON_Parse(text) : NULL;
+    const cJSON *id;
+    cJSON_ArrayForEach(id, list) {
+        if (favoriteCount >= MAX_FAVORITES) break;
+        if (cJSON_IsString(id) && id->valuestring[0])
+            utf8_copy(favorites[favoriteCount++], sizeof(favorites[0]), id->valuestring);
+    }
+    cJSON_Delete(list);
+    free(text);
+}
+
+static int favorite_at(const char *id)
+{
+    for (int i = 0; i < favoriteCount; i++)
+        if (!strcmp(favorites[i], id)) return i;
+    return -1;
+}
+
+bool favorite_is(const char *id) { return favorite_at(id) >= 0; }
+
+void favorite_toggle(const char *id)
+{
+    int i = favorite_at(id);
+    if (i >= 0) memcpy(favorites[i], favorites[--favoriteCount], sizeof(favorites[0]));
+    else if (favoriteCount < MAX_FAVORITES) utf8_copy(favorites[favoriteCount++], sizeof(favorites[0]), id);
+    cJSON *list = cJSON_CreateArray();
+    for (int k = 0; k < favoriteCount; k++) cJSON_AddItemToArray(list, cJSON_CreateString(favorites[k]));
+    char *text = cJSON_Print(list);
+    if (text) write_file_atomic(FAVORITES_PATH, text);
+    cJSON_free(text);
+    cJSON_Delete(list);
 }
 
 bool installed_present(const Installed *entry)

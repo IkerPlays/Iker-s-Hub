@@ -50,6 +50,7 @@ static void save(void)
         cJSON_AddStringToObject(o, "name", job->name);
         cJSON_AddStringToObject(o, "version", job->version);
         cJSON_AddStringToObject(o, "format", job->format);
+        if (job->skip[0]) cJSON_AddStringToObject(o, "skip", job->skip);
         cJSON_AddStringToObject(o, "url", job->url);
         cJSON_AddStringToObject(o, "path", job->path);
         cJSON_AddNumberToObject(o, "size", (double)job->size);
@@ -81,6 +82,7 @@ static void load(void)
         utf8_copy(job->name, sizeof(job->name), json_text(o, "name"));
         utf8_copy(job->version, sizeof(job->version), json_text(o, "version"));
         utf8_copy(job->format, sizeof(job->format), json_text(o, "format"));
+        utf8_copy(job->skip, sizeof(job->skip), json_text(o, "skip"));
         utf8_copy(job->url, sizeof(job->url), json_text(o, "url"));
         utf8_copy(job->path, sizeof(job->path), json_text(o, "path"));
         const cJSON *size = cJSON_GetObjectItemCaseSensitive(o, "size");
@@ -361,6 +363,7 @@ bool queue_add(const Item *item, bool cia)
     utf8_copy(job.id, sizeof(job.id), item->id);
     utf8_copy(job.name, sizeof(job.name), item->name);
     utf8_copy(job.version, sizeof(job.version), item->version);
+    utf8_copy(job.skip, sizeof(job.skip), item->skip);
     snprintf(job.format, sizeof(job.format), "%s", cia ? "cia" : "3dsx");
     snprintf(job.url, sizeof(job.url), "%s", file->url);
     destination(item, cia, job.path, sizeof(job.path));
@@ -405,6 +408,7 @@ void queue_poll(void)
     utf8_copy(entry.name, sizeof(entry.name), job.name);
     utf8_copy(entry.version, sizeof(entry.version), job.version);
     utf8_copy(entry.format, sizeof(entry.format), job.format);
+    utf8_copy(entry.skip, sizeof(entry.skip), job.skip);
     bool ok = true;
     if (cia) {
         ok = install_cia(job.path, &entry.titleId);

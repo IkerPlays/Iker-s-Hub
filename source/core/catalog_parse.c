@@ -91,6 +91,10 @@ bool catalog_parse(const char *json, Catalog *out)
         if (cJSON_IsNumber(count) && count->valuedouble > 0 && count->valuedouble < 4e9)
             item->count = (uint32_t)count->valuedouble;
         utf8_copy(item->updated, sizeof(item->updated), text(entry, "updated"));
+        utf8_copy(item->slug, sizeof(item->slug), text(entry, "slug"));
+        utf8_copy(item->category, sizeof(item->category), text(entry, "category"));
+        item->hasRepo = text(entry, "repo")[0] != 0;
+        item->featured = cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(entry, "featured"));
         item->notes = copy(text(entry, "notes"), 2048);
         item->icon = link_copy(cJSON_GetObjectItemCaseSensitive(entry, "icon"));
         int shots = 0;
@@ -115,6 +119,35 @@ void catalog_free(Catalog *catalog)
     free(catalog->items);
     catalog->items = NULL;
     catalog->count = 0;
+}
+
+int versions_parse(const char *json, Version *out, int max)
+{
+    cJSON *root = cJSON_Parse(json);
+    const cJSON *list = cJSON_GetObjectItemCaseSensitive(root, "versions");
+    if (!cJSON_IsArray(list)) {
+        cJSON_Delete(root);
+        return -1;
+    }
+    int count = 0;
+    const cJSON *entry;
+    cJSON_ArrayForEach(entry, list) {
+        if (count >= max) break;
+        Version *v = &out[count];
+        memset(v, 0, sizeof(*v));
+        utf8_copy(v->version, sizeof(v->version), text(entry, "version"));
+        utf8_copy(v->date, sizeof(v->date), text(entry, "date"));
+        const cJSON *download;
+        cJSON_ArrayForEach(download, cJSON_GetObjectItemCaseSensitive(entry, "downloads")) {
+            const char *format = text(download, "format");
+            const cJSON *size = cJSON_GetObjectItemCaseSensitive(download, "size");
+            if (!strcmp(format, "cia")) set_download(&v->cia, text(download, "url"), size);
+            else if (!strcmp(format, "3dsx")) set_download(&v->dsx, text(download, "url"), size);
+        }
+        if (v->version[0] && (v->cia.url[0] || v->dsx.url[0])) count++;
+    }
+    cJSON_Delete(root);
+    return count;
 }
 
 bool release_parse(const char *json, char *tag, size_t tagSize, Download *cia, Download *dsx)

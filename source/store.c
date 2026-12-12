@@ -16,9 +16,8 @@ static bool loaded;
 
 #define CACHE_PATH APP_DIR "/catalog.json"
 #define STACK_SIZE (128 * 1024)
-/* How often the server is asked, while in the menus: often while the console is
-   being used, rarely once it has been left alone. */
-#define PERIOD_MS 5000
+/* The server is asked every few seconds (a setting) while the console is being
+   used, and rarely once it has been left alone. */
 #define IDLE_PERIOD_MS 45000
 #define IDLE_AFTER_MS 60000 /* without a button or a touch */
 #define TAG_SIZE 96
@@ -40,7 +39,8 @@ static bool wanted;    /* a refresh was asked for: it does not wait for download
 static bool fresh;     /* a different catalog is waiting to be applied */
 static bool announce;  /* show the update pop-up when the server answers */
 static bool arrived;   /* it answered and the pop-up is still to be shown */
-static u64 nextAt;    /* the soonest the next check can be */
+static u64 nextAt;    /* the soonest a wanted check can be */
+static u64 answeredAt; /* when the last one ended */
 static u64 lastInput;
 static aptHookCookie hook;
 
@@ -51,6 +51,33 @@ static void catalog_url(char *url, size_t size)
     snprintf(url, size, "%.*s/api/catalog.json", (int)n, g_config.server);
 }
 
+static bool has_update(const Item *item, const Installed **which);
+
+/* Says, without interrupting, what has a new version since the list in use. */
+static void notice_updates(const Catalog *next)
+{
+    int count = 0;
+    const char *first = NULL;
+    for (int i = 0; i < next->count; i++) {
+        const Item *item = &next->items[i];
+        if (!has_update(item, NULL)) continue;
+        for (int k = 0; k < catalog.count; k++) {
+            const Item *old = &catalog.items[k];
+            if (strcmp(old->id, item->id)) continue;
+            /* no version before means the server had not looked yet */
+            if (old->version[0] && strcmp(old->version, item->version)) {
+                if (!count++) first = item->name;
+            }
+            break;
+        }
+    }
+    if (!count) return;
+    char text[128];
+    if (count == 1) snprintf(text, sizeof(text), "%s: %s", tr(STR_NEW_UPDATE), first);
+    else snprintf(text, sizeof(text), "%d %s", count, tr(STR_NEW_UPDATES));
+    ui_toast(text);
+}
+
 /* Takes ownership of json. */
 static bool use_json(char *json)
 {
@@ -59,6 +86,7 @@ static bool use_json(char *json)
         free(json);
         return false;
     }
+    if (loaded) notice_updates(&parsed);
     catalog_free(&catalog);
     catalog = parsed;
     loaded = true;
@@ -113,7 +141,7 @@ static void tick(void)
         threadJoin(worker, U64_MAX);
         threadFree(worker);
         worker = NULL;
-        nextAt = now + PERIOD_MS;
+        answeredAt = now;
         char url[sizeof(workerUrl)];
         catalog_url(url, sizeof(url));
         if (strcmp(url, workerUrl)) {
@@ -134,9 +162,11 @@ static void tick(void)
         free(workerJson);
         workerJson = NULL;
     }
+    if (worker || fresh || now < nextAt) return;
+    u64 gap = (u64)g_config.refresh * 1000;
+    if (now - lastInput >= IDLE_AFTER_MS && gap < IDLE_PERIOD_MS) gap = IDLE_PERIOD_MS;
     /* the periodic check does not interrupt a download that is going on */
-    u64 wait = wanted || now - lastInput < IDLE_AFTER_MS ? 0 : IDLE_PERIOD_MS - PERIOD_MS;
-    if (!worker && !fresh && now >= nextAt + wait && (wanted || !queue_busy())) start_worker();
+    if (wanted || (g_config.refresh && now >= answeredAt + gap && !queue_busy())) start_worker();
 }
 
 /* For the points where no screen holds a pointer into the catalog. */
@@ -273,6 +303,8 @@ static bool has_update(const Item *item, const Installed **which)
 {
     const Installed *e = installed_find(item->id);
     if (!e || !item->version[0] || !e->version[0] || !strcmp(e->version, item->version)) return false;
+    /* an older one was chosen knowing about this one */
+    if (!strcmp(e->skip, item->version)) return false;
     if (!installed_present(e)) return false;
     if (which) *which = e;
     return true;
@@ -287,7 +319,8 @@ static void start_download(const Item *item, bool cia)
 
 /* ---- detail page ---- */
 
-enum { ACT_QUEUE, ACT_CIA, ACT_3DSX, ACT_OPEN, ACT_SHOTS, ACT_NOTES, ACT_FORGET, ACT_COUNT };
+enum { ACT_QUEUE, ACT_CIA, ACT_3DSX, ACT_OPEN, ACT_VERSIONS, ACT_SHOTS, ACT_NOTES, ACT_FAVORITE,
+       ACT_FORGET, ACT_COUNT };
 
 typedef struct {
     const Item *item;
@@ -298,10 +331,11 @@ typedef struct {
 static void detail_row(void *ctx, int i, char *label, size_t ln, char *right, size_t rn, bool *marked)
 {
     static const StringId names[] = { STR_SEE_QUEUE, STR_INSTALL_CIA, STR_DOWNLOAD_3DSX, STR_OPEN_APP,
-                                      STR_SHOTS, STR_NOTES, STR_FORGET };
+                                      STR_VERSIONS, STR_SHOTS, STR_NOTES, STR_FAVORITE_ADD, STR_FORGET };
     Detail *d = ctx;
     int action = d->actions[i];
-    snprintf(label, ln, "%s", tr(names[action]));
+    snprintf(label, ln, "%s", tr(action == ACT_FAVORITE && favorite_is(d->item->id)
+                                     ? STR_FAVORITE_REMOVE : names[action]));
     const Download *file = action == ACT_CIA ? &d->item->cia : action == ACT_3DSX ? &d->item->dsx : NULL;
     if (file && file->size) ui_format_size(file->size, right, rn);
     Job job;
@@ -358,6 +392,14 @@ static Icon kind_icon(const Item *item)
     return item->type ? ICON_APPS : ICON_GAME;
 }
 
+static const char *const categoryKeys[] = {
+    "action", "adventure", "platform", "puzzle", "racing", "rpg", "strategy", "sports",
+    "emulator", "utility", "media", "other"
+};
+#define CATEGORY_COUNT ((int)(sizeof(categoryKeys) / sizeof(categoryKeys[0])))
+
+static StringId category_name(int i) { return (StringId)(STR_CAT_ACTION + i); }
+
 static void item_info(const Item *item)
 {
     char line[160], size[24];
@@ -375,6 +417,11 @@ static void item_info(const Item *item)
                  (unsigned long)item->count, tr(STR_TIMES));
     else
         snprintf(line, sizeof(line), "%s", item->author[0] ? item->author : "?");
+    for (int i = 0; i < CATEGORY_COUNT; i++)
+        if (!strcmp(item->category, categoryKeys[i])) {
+            size_t used = strlen(line);
+            snprintf(line + used, sizeof(line) - used, "  -  %s", tr(category_name(i)));
+        }
     ui_text_fit(76, 64, 300, 0.45f, COL_DIM, line);
 
     ui_badge(22, 92, 66, tr(STR_VERSION));
@@ -399,9 +446,85 @@ static void detail_top(void *ctx, int sel)
 
 static Icon detail_icon(void *ctx, int i)
 {
-    static const Icon icons[] = { ICON_DOWNLOAD, ICON_CUBE, ICON_DOWNLOAD, ICON_PLAY, ICON_STAR,
-                                  ICON_INFO, ICON_TRASH };
+    static const Icon icons[] = { ICON_DOWNLOAD, ICON_CUBE, ICON_DOWNLOAD, ICON_PLAY, ICON_UPDATE,
+                                  ICON_FILE, ICON_INFO, ICON_STAR, ICON_TRASH };
     return icons[((Detail *)ctx)->actions[i]];
+}
+
+/* ---- other versions ---- */
+
+typedef struct {
+    Version list[MAX_VERSIONS];
+    int count;
+    const Item *item;
+} Versions;
+
+static void version_row(void *ctx, int i, char *label, size_t ln, char *right, size_t rn, bool *marked)
+{
+    Versions *v = ctx;
+    const Installed *e = installed_find(v->item->id);
+    snprintf(label, ln, "%s", v->list[i].version);
+    if (e && !strcmp(e->version, v->list[i].version)) {
+        snprintf(right, rn, "%s", tr(STR_INSTALLED));
+        *marked = true;
+    } else {
+        snprintf(right, rn, "%s", v->list[i].date);
+    }
+}
+
+static void version_top(void *ctx, int sel)
+{
+    (void)sel;
+    item_info(((Versions *)ctx)->item);
+}
+
+static void install_version(const Item *item, const Version *version)
+{
+    bool cia = version->cia.url[0];
+    if (cia && version->dsx.url[0]) {
+        const char *formats[] = { tr(STR_INSTALL_CIA), tr(STR_DOWNLOAD_3DSX) };
+        int choice = ui_menu(version->version, formats, 2);
+        if (choice < 0) return;
+        cia = choice == 0;
+    }
+    Item chosen = *item; /* the pointers are only borrowed */
+    utf8_copy(chosen.version, sizeof(chosen.version), version->version);
+    chosen.cia = version->cia;
+    chosen.dsx = version->dsx;
+    if (strcmp(version->version, item->version))
+        utf8_copy(chosen.skip, sizeof(chosen.skip), item->version);
+    start_download(&chosen, cia);
+}
+
+static void show_versions(const Item *item)
+{
+    static Versions versions;
+    char url[URL_LEN + 96], error[300], *json = NULL;
+    size_t n = strlen(g_config.server);
+    while (n && g_config.server[n - 1] == '/') n--;
+    snprintf(url, sizeof(url), "%.*s/api/versions?id=%s", (int)n, g_config.server, item->id);
+    if (!net_get_text(url, tr(STR_LOADING), &json, error, sizeof(error))) {
+        ui_error(error);
+        return;
+    }
+    versions.item = item;
+    versions.count = versions_parse(json, versions.list, MAX_VERSIONS);
+    free(json);
+    if (versions.count <= 0) {
+        ui_message(item->name, tr(STR_NO_VERSIONS));
+        return;
+    }
+    int sel = 0;
+    while (!g_quit) {
+        UiList list = { .title = tr(STR_VERSIONS), .hint = tr(STR_HINT_MENU), .count = versions.count,
+                        .sel = sel, .ctx = &versions, .row = version_row, .top = version_top,
+                        .idle = detail_idle };
+        u32 key = ui_list_run(&list);
+        sel = list.sel;
+        if (key == UI_IDLE) queue_poll();
+        else if (key == KEY_B || key == 0) return;
+        else if (key == KEY_A) install_version(item, &versions.list[sel]);
+    }
 }
 
 static void show_item(const Item *item)
@@ -414,8 +537,10 @@ static void show_item(const Item *item)
         if (item->cia.url[0]) d.actions[d.count++] = ACT_CIA;
         if (item->dsx.url[0]) d.actions[d.count++] = ACT_3DSX;
         if (e && e->titleId && installed_present(e) && !envIsHomebrew()) d.actions[d.count++] = ACT_OPEN;
+        if (item->hasRepo) d.actions[d.count++] = ACT_VERSIONS;
         if (shot_count(item)) d.actions[d.count++] = ACT_SHOTS;
         if (item->notes) d.actions[d.count++] = ACT_NOTES;
+        d.actions[d.count++] = ACT_FAVORITE;
         if (e) d.actions[d.count++] = ACT_FORGET;
 
         UiList list = { .title = item->name, .hint = tr(STR_HINT_MENU), .count = d.count,
@@ -440,6 +565,12 @@ static void show_item(const Item *item)
         case ACT_OPEN:
             aptSetChainloader(e->titleId, (e->titleId >> 32) & 0x8000 ? MEDIATYPE_NAND : MEDIATYPE_SD);
             g_quit = true;
+            break;
+        case ACT_VERSIONS:
+            show_versions(item);
+            break;
+        case ACT_FAVORITE:
+            favorite_toggle(item->id);
             break;
         case ACT_SHOTS:
             show_shots(item);
@@ -480,6 +611,8 @@ static bool contains(const char *text, const char *wanted)
 
 /* kept while the app is open */
 static int sortMode;
+static int showMode;     /* all, installed, with an update, favourites */
+static int categoryMode; /* 0 = all, else category i - 1 */
 
 static int in_order(const void *a, const void *b)
 {
@@ -491,12 +624,45 @@ static int in_order(const void *a, const void *b)
     return order ? order : *(const int *)a - *(const int *)b;
 }
 
+static bool shown(const Item *item)
+{
+    if (categoryMode && strcmp(item->category, categoryKeys[categoryMode - 1])) return false;
+    if (showMode == 1) {
+        const Installed *e = installed_find(item->id);
+        return e && installed_present(e);
+    }
+    if (showMode == 2) return has_update(item, NULL);
+    if (showMode == 3) return favorite_is(item->id);
+    return true;
+}
+
+static void filter_menu(void)
+{
+    static const StringId sorts[] = { STR_SORT_NAME, STR_SORT_POPULAR, STR_SORT_RECENT };
+    static const StringId shows[] = { STR_ALL, STR_ONLY_INSTALLED, STR_ONLY_UPDATES, STR_ONLY_FAVORITES };
+    int row = 0;
+    while (!g_quit) {
+        char rows[3][96];
+        snprintf(rows[0], sizeof(rows[0]), "%s: %s", tr(STR_SORT_BY), tr(sorts[sortMode]));
+        snprintf(rows[1], sizeof(rows[1]), "%s: %s", tr(STR_SHOW), tr(shows[showMode]));
+        snprintf(rows[2], sizeof(rows[2]), "%s: %s", tr(STR_CATEGORY),
+                 tr(categoryMode ? category_name(categoryMode - 1) : STR_ALL_CATEGORIES));
+        const char *items[] = { rows[0], rows[1], rows[2] };
+        /* A changes the value, B goes back to the list */
+        row = ui_menu_at(tr(STR_HINT_STORE_FILTERS), items, 3, row);
+        if (row < 0) return;
+        if (row == 0) sortMode = (sortMode + 1) % 3;
+        else if (row == 1) showMode = (showMode + 1) % 4;
+        else categoryMode = (categoryMode + 1) % (CATEGORY_COUNT + 1);
+    }
+}
+
 static void build_view(int type, bool official, const char *search)
 {
     view.count = 0;
     for (int i = 0; i < catalog.count; i++) {
         const Item *item = &catalog.items[i];
-        if (item->type == type && item->official == official &&
+        if (item->type == type && item->official == official && shown(item) &&
             (contains(item->name, search) || contains(item->author, search)))
             view.map[view.count++] = i;
     }
@@ -507,7 +673,7 @@ static void view_row(void *ctx, int i, char *label, size_t ln, char *right, size
 {
     (void)ctx;
     const Item *item = &catalog.items[view.map[i]];
-    snprintf(label, ln, "%s", item->name);
+    snprintf(label, ln, "%s%s", favorite_is(item->id) ? "\xe2\x98\x85 " : "", item->name);
     if (has_update(item, NULL)) {
         snprintf(right, rn, "%s", tr(STR_UPDATE_AVAILABLE));
         *marked = true;
@@ -555,6 +721,10 @@ static void show_list(int type, bool official)
         else
             snprintf(title, sizeof(title), "%s - %s (%s)", tr(type ? STR_APPS : STR_GAMES),
                      tr(official ? STR_IKERS : STR_ONLINE), tr(sorts[sortMode]));
+        if (showMode || categoryMode) {
+            size_t used = strlen(title);
+            snprintf(title + used, sizeof(title) - used, " *"); /* something is hidden */
+        }
         UiList list = { .title = title, .hint = tr(STR_HINT_STORE), .count = view.count,
                         .sel = sel, .scroll = scroll, .ctx = title, .row = view_row, .icon = view_icon,
                         .top = view_top, .action = tr(STR_FIND), .idle = lists_idle,
@@ -567,13 +737,16 @@ static void show_list(int type, bool official)
             if (sel >= 0 && sel < view.count) snprintf(keep, sizeof(keep), "%s", catalog.items[view.map[sel]].id);
             lists_poll();
         } else if (key == KEY_X) {
-            sortMode = (sortMode + 1) % 3;
+            filter_menu();
             sel = 0;
+            scroll = 0;
         } else if (key == KEY_B) {
             if (!search[0]) return;
             search[0] = 0;
             sel = 0;
         } else if (key == KEY_A) {
+            /* by id: the filters may move it, or take it out */
+            snprintf(keep, sizeof(keep), "%s", catalog.items[view.map[sel]].id);
             show_item(&catalog.items[view.map[sel]]);
         } else if (key == KEY_Y) {
             if (!ui_keyboard(tr(STR_SEARCH), search, search, sizeof(search))) search[0] = 0;
@@ -611,6 +784,60 @@ void screen_store(int type)
         if (!loaded && !wait_for_worker()) continue;
         if (loaded || load_catalog()) show_list(type, choice == 0);
     }
+}
+
+/* ---- the pick of the week, and links to a page ---- */
+
+static const Item *featured_item(void)
+{
+    for (int i = 0; i < catalog.count; i++)
+        if (catalog.items[i].featured) return &catalog.items[i];
+    return NULL;
+}
+
+const char *store_featured(void)
+{
+    const Item *item = featured_item();
+    return item ? item->name : NULL;
+}
+
+void screen_featured(void)
+{
+    const Item *item = featured_item();
+    if (item) show_item(item);
+}
+
+static const Item *by_slug(int type, const char *slug)
+{
+    for (int i = 0; i < catalog.count; i++) {
+        const Item *item = &catalog.items[i];
+        if (item->type == type && (!strcmp(item->slug, slug) || !strcmp(item->id, slug))) return item;
+    }
+    return NULL;
+}
+
+bool store_open_link(const char *url)
+{
+    size_t n = strlen(g_config.server);
+    while (n && g_config.server[n - 1] == '/') n--;
+    if (strncmp(url, g_config.server, n)) return false;
+    const char *path = url + n;
+    int type;
+    if (!strncmp(path, "/juego/", 7)) type = 0, path += 7;
+    else if (!strncmp(path, "/app/", 5)) type = 1, path += 5;
+    else return false;
+    char slug[72];
+    size_t length = strcspn(path, "/?#");
+    if (!length || length >= sizeof(slug)) return false;
+    memcpy(slug, path, length);
+    slug[length] = 0;
+    store_poll();
+    /* it may be newer than the saved list */
+    if (!by_slug(type, slug) && !load_catalog()) return true;
+    const Item *item = by_slug(type, slug);
+    if (item) show_item(item);
+    else ui_error(tr(STR_NOT_IN_CATALOG));
+    return true;
 }
 
 /* ---- update pop-up ---- */

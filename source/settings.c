@@ -2,19 +2,25 @@
 #include "config.h"
 #include "core/util.h"
 #include "i18n.h"
+#include "images.h"
 #include "ui.h"
 
-enum { SET_LANG, SET_CHECK, SET_DELETE, SET_DEV, SET_SERVER, SET_UPDATE, SET_ABOUT, SET_COUNT };
+enum { SET_LANG, SET_CHECK, SET_REFRESH, SET_DELETE, SET_CACHE, SET_DEV, SET_SERVER, SET_UPDATE,
+       SET_ABOUT, SET_COUNT };
 
 static void row(void *ctx, int i, char *label, size_t ln, char *right, size_t rn, bool *marked)
 {
     (void)ctx; (void)marked;
     static const StringId names[SET_COUNT] = {
-        STR_LANGUAGE, STR_CHECK_ON_START, STR_DELETE_AFTER, STR_DEVBUILDS,
+        STR_LANGUAGE, STR_CHECK_ON_START, STR_REFRESH_EVERY, STR_DELETE_AFTER, STR_CLEAR_CACHE, STR_DEVBUILDS,
         STR_SERVER, STR_UPDATE_APP, STR_ABOUT
     };
     snprintf(label, ln, "%s", tr(names[i]));
     if (i == SET_CHECK) snprintf(right, rn, "%s", tr(g_config.checkOnStart ? STR_ON : STR_OFF));
+    if (i == SET_REFRESH) {
+        if (g_config.refresh) snprintf(right, rn, "%d s", g_config.refresh);
+        else snprintf(right, rn, "%s", tr(STR_ONLY_ON_START));
+    }
     if (i == SET_DELETE) snprintf(right, rn, "%s", tr(g_config.deleteCia ? STR_ON : STR_OFF));
     if (i == SET_DEV) snprintf(right, rn, "%s", tr(g_config.devbuilds ? STR_ON : STR_OFF));
 }
@@ -23,7 +29,8 @@ static Icon icon(void *ctx, int i)
 {
     (void)ctx;
     static const Icon icons[SET_COUNT] = {
-        ICON_LANG, ICON_BELL, ICON_TRASH, ICON_FLASK, ICON_GLOBE, ICON_UPDATE, ICON_INFO
+        ICON_LANG, ICON_BELL, ICON_UPDATE, ICON_TRASH, ICON_TRASH, ICON_FLASK, ICON_GLOBE, ICON_UPDATE,
+        ICON_INFO
     };
     return icons[i];
 }
@@ -64,6 +71,21 @@ void screen_settings(void)
             g_config.checkOnStart = !g_config.checkOnStart;
             config_save();
             break;
+        case SET_REFRESH: {
+            static const int choices[] = { 5, 15, 60, 0 };
+            int next = 0;
+            for (int i = 0; i < 4; i++)
+                if (choices[i] == g_config.refresh) next = (i + 1) % 4;
+            g_config.refresh = choices[next];
+            config_save();
+            break;
+        }
+        case SET_CACHE: {
+            char text[96];
+            snprintf(text, sizeof(text), "%s %d", tr(STR_CACHE_CLEARED), images_clear_cache());
+            ui_message(tr(STR_CLEAR_CACHE), text);
+            break;
+        }
         case SET_DELETE:
             g_config.deleteCia = !g_config.deleteCia;
             config_save();

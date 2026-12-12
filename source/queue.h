@@ -8,6 +8,7 @@ typedef enum { JOB_QUEUED, JOB_ACTIVE, JOB_DOWNLOADED, JOB_FAILED } JobState;
 typedef struct {
     uint32_t serial;
     char id[48], name[96], version[48], format[8];
+    char skip[48];   /* see Installed */
     char url[URL_LEN];
     char path[256];  /* where the file ends up */
     uint64_t size;   /* 0 = unknown */

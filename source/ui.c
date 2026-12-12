@@ -485,9 +485,14 @@ static void menu_top(void *ctx, int sel)
 
 int ui_menu(const char *title, const char *const *items, int count)
 {
+    return ui_menu_at(title, items, count, 0);
+}
+
+int ui_menu_at(const char *title, const char *const *items, int count, int sel)
+{
     MenuCtx ctx = { items, title };
     UiList list = { .title = title, .hint = tr(STR_HINT_MENU), .count = count,
-                    .ctx = &ctx, .row = menu_row, .top = menu_top };
+                    .sel = sel, .ctx = &ctx, .row = menu_row, .top = menu_top };
     for (;;) {
         u32 key = ui_list_run(&list);
         if (key == KEY_A) return list.sel;

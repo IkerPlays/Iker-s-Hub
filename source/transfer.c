@@ -14,6 +14,8 @@ bool fetch_and_handle(const char *url, bool ask)
         ui_error(tr(STR_BAD_URL));
         return false;
     }
+    /* the QR of a page on the web opens it here, with nothing to download */
+    if (store_open_link(url)) return true;
     char name[256], serverName[256] = "", temp[PATH_LEN], path[PATH_LEN], error[300];
     url_filename(url, name, sizeof(name));
     fs_join(temp, sizeof(temp), DOWNLOAD_DIR, "incoming.tmp");
