@@ -83,7 +83,7 @@ static bool install_item(const Item *item, bool cia)
         if (!ok || g_config.deleteCia) remove(path);
         if (!ok) return false;
     } else {
-        snprintf(entry.path, sizeof(entry.path), "%s", path);
+        utf8_copy(entry.path, sizeof(entry.path), path);
     }
     installed_put(&entry);
     if (cia && is_own_title(entry.titleId)) {

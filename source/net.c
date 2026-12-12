@@ -140,6 +140,8 @@ static bool perform(const char *url, Transfer *t, char *error, size_t errorSize)
     curl_easy_setopt(curl, CURLOPT_XFERINFODATA, t);
     curl_multi_add_handle(multi, curl);
 
+    /* closing the lid must not cut the connection */
+    aptSetSleepAllowed(false);
     ui_progress_begin();
     CURLcode result = CURLE_FAILED_INIT;
     bool cancelled = false;
@@ -160,6 +162,7 @@ static bool perform(const char *url, Transfer *t, char *error, size_t errorSize)
     curl_multi_remove_handle(multi, curl);
     curl_easy_cleanup(curl);
     curl_multi_cleanup(multi);
+    aptSetSleepAllowed(true);
 
     if (cancelled) {
         snprintf(error, errorSize, "%s", tr(STR_CANCELLED));
