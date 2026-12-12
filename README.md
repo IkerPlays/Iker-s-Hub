@@ -1,1 +1,62 @@
-hi
+# Iker's Hub
+
+Juegos, apps y File Manager para Nintendo 3DS con CFW (Luma3DS). De Iker's Studio.
+
+## Instalar
+
+Descarga del [último release](https://github.com/IkerPlays/Iker-s-Hub/releases/latest):
+`IkersHub.cia` (instalar con FBI) o `IkersHub.3dsx` (copiar a `sdmc:/3ds/`).
+
+## Poner en marcha la web (una sola vez)
+
+1. **Supabase**: crea un proyecto, abre *SQL Editor*, pega `supabase/schema.sql` y ejecútalo.
+2. **Netlify**: conecta este repositorio a un sitio. `netlify.toml` ya lo configura todo.
+3. En Netlify, *Environment variables*:
+   - `SUPABASE_URL`: la URL del proyecto.
+   - `SUPABASE_ANON_KEY`: la clave publishable (o anon). **Nunca** la service_role.
+   - `GITHUB_TOKEN` (recomendado): token sin permisos especiales; sin él GitHub limita las consultas de versiones.
+4. Vuelve a desplegar.
+5. En Supabase, *Authentication > URL Configuration*, pon como *Site URL* la dirección de Netlify.
+6. Crea tu cuenta en la web y hazte admin con el `insert` del final de `schema.sql`.
+
+La app usa la dirección de `config/web_url.txt`. Si tu web tiene otra, cámbiala ahí (o en *Ajustes > Servidor*).
+
+## Publicar versiones
+
+El archivo `VERSION` manda. Al hacer push a `main`:
+
+| VERSION | Resultado |
+|---|---|
+| `1.1.0` | release **stable** |
+| `1.0.1-dev.1` | **devbuild** (prerelease) |
+| una versión ya publicada | solo compila y prueba |
+
+Regla: arreglos pequeños o pocos cambios, devbuild; muchas funciones o arreglos, stable.
+Las notas de cada versión van en `notes/<version>.md`.
+
+Las consolas solo reciben devbuilds con *Ajustes > Recibir devbuilds*.
+
+## Controles
+
+- Listas: cruceta, A, B, o tocar (tocar dos veces abre).
+- File Manager: X marca, Y abre las acciones, B sube de carpeta, START sale.
+- Recibir desde el PC: `sendurls.py` / `servefiles.py` de FBI, puerto 5000.
+
+## Limitaciones de esta versión
+
+No hay copia de partidas guardadas, gestión de tickets, reanudación de descargas
+ni gestión de la SD desde el navegador del móvil.
+
+## Compilar y probar
+
+```sh
+# app (con devkitPro y romfs/cacert.pem de https://curl.se/ca/cacert.pem)
+make
+# pruebas en el PC
+make -C tests
+node --test tests/web.test.mjs
+```
+
+## Licencias de terceros
+
+cJSON (MIT) y quirc (ISC), en `vendor/`.

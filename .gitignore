@@ -1,0 +1,16 @@
+build/
+tools/
+dist/
+*.elf
+*.3dsx
+*.cia
+*.smdh
+*.bnr
+*.icn
+*.zip
+*.o
+build.log
+romfs/cacert.pem
+tests/test_core
+.netlify/
+.env

@@ -1,0 +1,131 @@
+name: Build and release
+
+# The VERSION file decides what gets published:
+#   1.2.0        -> stable release
+#   1.2.1-dev.1  -> devbuild (pre-release)
+# Nothing is published when a release for that version already exists.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Tests
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: sudo apt-get update && sudo apt-get install -y zlib1g-dev zip
+      - name: C core tests
+        run: make -C tests
+      - name: Web tests
+        run: node --test tests/web.test.mjs
+
+  build:
+    name: CIA and 3DSX
+    needs: test
+    runs-on: ubuntu-24.04
+    container: devkitpro/devkitarm:20260610
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check VERSION
+        run: |
+          grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+(-dev\.[0-9]+)?' VERSION || {
+            echo "::error::VERSION must look like 1.2.3 or 1.2.3-dev.4"; exit 1; }
+
+      - name: Tools and certificates
+        run: |
+          command -v unzip >/dev/null || (apt-get update && apt-get install -y unzip)
+          mkdir -p romfs tools
+          curl -fsSL https://curl.se/ca/cacert.pem -o romfs/cacert.pem
+          grep -q "BEGIN CERTIFICATE" romfs/cacert.pem
+          curl -fsSL https://github.com/3DSGuy/Project_CTR/releases/download/makerom-v0.18.3/makerom-v0.18.3-ubuntu_x86_64.zip -o makerom.zip
+          curl -fsSL https://github.com/diasurgical/bannertool/releases/download/1.2.0/bannertool.zip -o bannertool.zip
+          sha256sum -c - <<'SUMS'
+          6f36f77946742d2b8286a92d887e845e06d430998ed4a9c4856d8ea2d4eebd6f  makerom.zip
+          69768596f836acb3e3aeaa66e47c6ba560dde813c6dfcd33c8afc25fe29b7524  bannertool.zip
+          SUMS
+          unzip -o makerom.zip -d tools
+          unzip -o -j bannertool.zip linux-x86_64/bannertool -d tools
+          chmod +x tools/makerom tools/bannertool
+
+      - name: Compile
+        run: |
+          if ! make -j4 > build.log 2>&1; then
+            cat build.log
+            grep -E 'error|undefined reference|No such file|No rule' build.log | head -n 10 |
+              while IFS= read -r line; do echo "::error::${line}"; done
+            exit 1
+          fi
+          cat build.log
+          grep -E 'warning:' build.log | grep -v '/vendor/' | head -n 10 |
+            while IFS= read -r line; do echo "::warning::${line}"; done || true
+
+      - name: Package the CIA
+        run: |
+          # The title version has to grow with every build so a CIA installs
+          # over the previous one, devbuilds included.
+          n=${GITHUB_RUN_NUMBER}
+          tools/bannertool makebanner -i assets/banner.png -a assets/jingle.wav -o IkersHub.bnr
+          tools/bannertool makesmdh -s "Iker's Hub" -l "Juegos, apps y File Manager" \
+            -p "Iker's Studio" -i assets/icon.png -f visible,nosavebackups -o IkersHub.icn
+          tools/makerom -f cia -o IkersHub.cia -target t -exefslogo \
+            -elf IkersHub.elf -rsf app.rsf -banner IkersHub.bnr -icon IkersHub.icn \
+            -major $((n >> 10)) -minor $(((n >> 4) & 63)) -micro $((n & 15))
+          mkdir dist
+          cp IkersHub.cia IkersHub.3dsx dist/
+          (cd dist && sha256sum IkersHub.cia IkersHub.3dsx > SHA256SUMS.txt)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IkersHub
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    name: Release
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: IkersHub
+          path: dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(tr -d '[:space:]' < VERSION)
+          tag="v${version}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "::notice::${tag} already exists; change VERSION to publish a new one."
+            exit 0
+          fi
+          if [[ "$version" == *-dev.* ]]; then
+            flags=(--prerelease --latest=false --title "Iker's Hub ${tag} (devbuild)")
+          else
+            flags=(--latest --title "Iker's Hub ${tag}")
+          fi
+          notes="notes/${version}.md"
+          if [[ -f "$notes" ]]; then flags+=(--notes-file "$notes"); else flags+=(--generate-notes); fi
+          gh release create "$tag" dist/IkersHub.cia dist/IkersHub.3dsx dist/SHA256SUMS.txt \
+            --target "$GITHUB_SHA" "${flags[@]}"

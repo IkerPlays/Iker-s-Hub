@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Iker's Hub</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header>
+    <h1>Iker's Hub <small>juegos y apps para 3DS</small></h1>
+    <nav>
+      <button data-view="store" class="active">Catálogo</button>
+      <button data-view="submit">Subir</button>
+      <button data-view="admin" id="admin-tab" hidden>Admin</button>
+      <button data-view="account" id="account-tab">Entrar</button>
+    </nav>
+  </header>
+
+  <main>
+    <p id="notice" role="status" hidden></p>
+
+    <section id="store">
+      <div class="filters">
+        <div class="tabs" id="type-tabs">
+          <button data-type="game" class="active">Juegos</button>
+          <button data-type="app">Apps</button>
+        </div>
+        <div class="tabs" id="group-tabs">
+          <button data-group="iker" class="active">Iker's</button>
+          <button data-group="online">Online</button>
+        </div>
+        <input id="search" type="search" placeholder="Buscar">
+      </div>
+      <div id="catalog" class="grid"></div>
+    </section>
+
+    <section id="submit" hidden>
+      <h2 id="form-title">Subir un juego o app</h2>
+      <p id="login-first">Entra con tu cuenta para subir algo.</p>
+      <form id="item-form" hidden>
+        <label>Tipo
+          <select name="type">
+            <option value="game">Juego</option>
+            <option value="app">App</option>
+          </select>
+        </label>
+        <label>Nombre <input name="name" required maxlength="60"></label>
+        <label>Autor <input name="author" required maxlength="40"></label>
+        <label>Descripción <textarea name="description" maxlength="600" rows="4"></textarea></label>
+        <label>Repositorio de GitHub (usuario/repo)
+          <input name="github_repo" maxlength="140" placeholder="IkerPlays/MiJuego">
+        </label>
+        <p class="hint">Con repositorio, la versión y los archivos .cia/.3dsx salen de su último release, y las 3DS avisan de cada actualización.</p>
+        <label>Enlace al .cia (si no hay repositorio) <input name="cia_url" type="url" maxlength="700"></label>
+        <label>Enlace al .3dsx (opcional) <input name="dsx_url" type="url" maxlength="700"></label>
+        <label>Versión (si no hay repositorio) <input name="version" maxlength="40" placeholder="1.0"></label>
+        <label class="check" id="official-row" hidden><input name="official" type="checkbox"> Mostrar en Iker's</label>
+        <div class="row">
+          <button type="submit">Enviar</button>
+          <button type="button" id="cancel-edit" hidden>Cancelar</button>
+        </div>
+      </form>
+      <h3 id="mine-title" hidden>Mis envíos</h3>
+      <ul id="mine" class="list"></ul>
+    </section>
+
+    <section id="admin" hidden>
+      <h2>Revisión</h2>
+      <ul id="all" class="list"></ul>
+    </section>
+
+    <section id="account" hidden>
+      <h2>Cuenta</h2>
+      <form id="auth-form">
+        <label>Email <input name="email" type="email" required autocomplete="email"></label>
+        <label>Contraseña <input name="password" type="password" required minlength="8" autocomplete="current-password"></label>
+        <div class="row">
+          <button type="submit" value="in">Entrar</button>
+          <button type="submit" value="up">Crear cuenta</button>
+        </div>
+      </form>
+      <div id="signed" hidden>
+        <p id="who"></p>
+        <button id="sign-out">Cerrar sesión</button>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="qr-dialog">
+    <h3 id="qr-name"></h3>
+    <div id="qr"></div>
+    <p>Iker's Hub → File Manager → Escanear QR</p>
+    <form method="dialog"><button>Cerrar</button></form>
+  </dialog>
+
+  <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+  <script type="module" src="app.js"></script>
+</body>
+</html>

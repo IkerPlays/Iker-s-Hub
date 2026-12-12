@@ -1,0 +1,112 @@
+#include "core/catalog_parse.h"
+#include "core/util.h"
+#include "core/zip.h"
+
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+
+static void test_versions(void)
+{
+    assert(version_compare("v1.2.0", "1.2.0") == 0);
+    assert(version_compare("1.10.0", "1.9.9") > 0);
+    assert(version_compare("v1.0", "1.0.1") < 0);
+    assert(version_compare("1.2.0", "1.2.0-dev.3") > 0);
+    assert(version_compare("1.2.0-dev.10", "1.2.0-dev.9") > 0);
+    assert(version_compare("1.2.1-dev.1", "1.2.0") > 0);
+}
+
+static void test_urls(void)
+{
+    char name[64];
+    url_filename("https://x.com/a/My%20Game.cia?token=1", name, sizeof(name));
+    assert(!strcmp(name, "My Game.cia"));
+    url_filename("https://x.com/a/..%2F..%2Fboot.firm", name, sizeof(name));
+    assert(!strchr(name, '/'));
+    url_filename("https://example.com", name, sizeof(name));
+    assert(!strcmp(name, "download.bin"));
+    url_filename("https://example.com/x/..", name, sizeof(name));
+    assert(!strcmp(name, "download.bin"));
+    assert(url_is_http("HTTPS://a"));
+    assert(!url_is_http("ftp://a"));
+    assert(!url_is_http("https://"));
+    assert(has_extension("A.CIA", ".cia"));
+    assert(!has_extension(".cia", ".cia"));
+}
+
+static void test_cia(void)
+{
+    /* header 0x2040, certificates 0xA00, ticket 0x350: sections are 64-aligned */
+    static unsigned char file[0x2040 + 0xA00 + 0x380 + 0x400];
+    unsigned offset = 0x2040 + 0xA00 + 0x380;
+    memcpy(file, "\x20\x20\0\0", 4);
+    memcpy(file + 8, "\x00\x0A\0\0", 4);
+    memcpy(file + 12, "\x50\x03\0\0", 4);
+    memcpy(file + offset, "\x00\x01\x00\x04", 4);
+    memcpy(file + offset + 0x140 + 0x4C, "\x00\x04\x00\x00\x01\xCE\x4B\x00", 8);
+    file[offset + 0x140 + 0x9D] = 7;
+    FILE *f = fopen("t.cia", "wb");
+    fwrite(file, 1, sizeof(file), f);
+    fclose(f);
+    uint64_t id = 0;
+    uint16_t version = 0;
+    assert(cia_read_info("t.cia", &id, &version));
+    assert(id == 0x0004000001CE4B00ULL && version == 7);
+    f = fopen("t.cia", "wb");
+    fwrite("nope", 1, 4, f);
+    fclose(f);
+    assert(!cia_read_info("t.cia", &id, &version));
+    remove("t.cia");
+}
+
+static void test_catalog(void)
+{
+    Catalog c;
+    assert(catalog_parse("{\"items\":[{\"id\":\"1\",\"name\":\"Juego\",\"type\":\"game\",\"official\":true,"
+                         "\"version\":\"v2\",\"downloads\":[{\"format\":\"cia\",\"url\":\"https://a/b.cia\","
+                         "\"size\":10},{\"format\":\"3dsx\",\"url\":\"javascript:x\"}]},{\"name\":\"no id\"}]}", &c));
+    assert(c.count == 1 && c.items[0].official && c.items[0].type == 0);
+    assert(c.items[0].cia.size == 10 && !c.items[0].dsx.url[0]);
+    catalog_free(&c);
+    assert(!catalog_parse("<html>", &c));
+    assert(!catalog_parse("{}", &c));
+
+    char tag[32];
+    Download cia, dsx;
+    assert(release_parse("[{\"tag_name\":\"v1.1.0\",\"assets\":[]},{\"tag_name\":\"v1.2.0-dev.1\",\"assets\":"
+                         "[{\"name\":\"a.cia\",\"browser_download_url\":\"https://a/a.cia\",\"size\":5}]},"
+                         "{\"tag_name\":\"v9.0.0\",\"draft\":true}]", tag, sizeof(tag), &cia, &dsx));
+    assert(!strcmp(tag, "v1.2.0-dev.1") && cia.size == 5 && !dsx.url[0]);
+    assert(!release_parse("{\"message\":\"Not Found\"}", tag, sizeof(tag), &cia, &dsx));
+
+    char small[4];
+    utf8_copy(small, sizeof(small), "ab\xc3\xb1");
+    assert(!strcmp(small, "ab"));
+}
+
+static void test_zip(void)
+{
+    char error[128] = "";
+    assert(system("rm -rf zt zt.zip zbad.zip zo && mkdir -p zt/sub && printf 'hola' > zt/a.txt && "
+                  "head -c 200000 /dev/zero > zt/sub/big.bin && (cd zt && zip -qr ../zt.zip .)") == 0);
+    assert(zip_extract("zt.zip", "zo", NULL, NULL, error, sizeof(error)));
+    assert(system("diff -r zt zo") == 0);
+    assert(system("python3 -c \"import zipfile; zipfile.ZipFile('zbad.zip','w').writestr('../evil','x')\"") == 0);
+    assert(!zip_extract("zbad.zip", "zo", NULL, NULL, error, sizeof(error)));
+    assert(access("evil", F_OK) != 0);
+    assert(!zip_extract("test_core", "zo", NULL, NULL, error, sizeof(error)));
+    assert(system("rm -rf zt zt.zip zbad.zip zo") == 0);
+}
+
+int main(void)
+{
+    test_versions();
+    test_urls();
+    test_cia();
+    test_catalog();
+    test_zip();
+    puts("core tests passed");
+    return 0;
+}

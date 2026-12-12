@@ -1,0 +1,49 @@
+/* A link typed, scanned or received: download it and do the right thing. */
+#include "app.h"
+#include "config.h"
+#include "core/util.h"
+#include "fsutil.h"
+#include "i18n.h"
+#include "install.h"
+#include "net.h"
+#include "ui.h"
+
+bool fetch_and_handle(const char *url, bool ask)
+{
+    if (!url_is_http(url)) {
+        ui_error(tr(STR_BAD_URL));
+        return false;
+    }
+    char name[256], serverName[256] = "", temp[PATH_LEN], path[PATH_LEN], error[300];
+    url_filename(url, name, sizeof(name));
+    fs_join(temp, sizeof(temp), DOWNLOAD_DIR, "incoming.tmp");
+    if (!net_download(url, temp, name, serverName, sizeof(serverName), error, sizeof(error))) {
+        ui_error(error);
+        return false;
+    }
+    if (serverName[0]) utf8_copy(name, sizeof(name), serverName);
+
+    uint64_t id = 0;
+    bool isCia = cia_read_info(temp, &id, NULL);
+    bool is3dsx = !isCia && has_extension(name, ".3dsx");
+    if (isCia && !has_extension(name, ".cia") && strlen(name) + 5 < sizeof(name))
+        strcat(name, ".cia");
+
+    if (!fs_unique(is3dsx ? "sdmc:/3ds" : DOWNLOAD_DIR, name, path, sizeof(path)) ||
+        rename(temp, path)) {
+        remove(temp);
+        ui_error(name);
+        return false;
+    }
+
+    if (isCia && (!ask || ui_confirm(name, tr(STR_INSTALL_Q)))) {
+        if (!install_cia(path, NULL)) return false;
+        if (g_config.deleteCia) remove(path);
+        ui_message(name, tr(STR_DONE));
+        return true;
+    }
+    char text[PATH_LEN + 64];
+    snprintf(text, sizeof(text), "%s\n%s", tr(STR_SAVED_AT), path);
+    ui_message(tr(STR_DONE), text);
+    return true;
+}

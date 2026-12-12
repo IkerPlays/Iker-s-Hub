@@ -1,0 +1,38 @@
+#pragma once
+#include "app.h"
+#include "core/catalog_parse.h"
+
+typedef struct {
+    int lang;
+    bool checkOnStart;
+    bool deleteCia;
+    bool devbuilds;
+    char server[URL_LEN];
+} Config;
+
+extern Config g_config;
+
+void config_load(void);
+void config_save(void);
+
+/* What has been installed from the catalog, to notice new versions. */
+typedef struct {
+    char id[48];
+    char name[96];
+    char version[48];
+    char format[8];
+    uint64_t titleId;
+    char path[256];
+} Installed;
+
+void installed_load(void);
+Installed *installed_find(const char *id);
+void installed_put(const Installed *entry);
+void installed_remove(const char *id);
+void installed_remove_title(uint64_t titleId);
+/* false when the title or file is no longer on the console */
+bool installed_present(const Installed *entry);
+
+/* Writes a file in one step: a temporary file, then a rename. */
+bool write_file_atomic(const char *path, const char *text);
+char *read_file_text(const char *path, size_t max);

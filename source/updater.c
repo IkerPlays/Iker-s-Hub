@@ -1,0 +1,92 @@
+/* Iker's Hub updating itself from its GitHub releases. */
+#include "app.h"
+#include "config.h"
+#include "core/util.h"
+#include "fsutil.h"
+#include "i18n.h"
+#include "install.h"
+#include "net.h"
+#include "ui.h"
+
+extern char g_selfPath[256];
+
+static void update_3dsx(const Download *dsx)
+{
+    char temp[PATH_LEN], old[PATH_LEN], error[300];
+    fs_join(temp, sizeof(temp), DOWNLOAD_DIR, "update.3dsx");
+    if (!net_download(dsx->url, temp, "Iker's Hub", NULL, 0, error, sizeof(error))) {
+        ui_error(error);
+        return;
+    }
+    const char *self = g_selfPath[0] ? g_selfPath : "sdmc:/3ds/IkersHub.3dsx";
+    snprintf(old, sizeof(old), "%s.old", self);
+    /* the running .3dsx is held open by RomFS; let go before replacing it */
+    romfsExit();
+    remove(old);
+    bool moved = rename(self, old) == 0;
+    if (rename(temp, self)) {
+        if (moved) rename(old, self);
+        romfsInit();
+        ui_error(self);
+        return;
+    }
+    remove(old);
+    ui_message("Iker's Hub", tr(STR_RESTART_3DSX));
+    g_quit = true;
+}
+
+static void update_cia(const Download *cia)
+{
+    char path[PATH_LEN], error[300];
+    fs_join(path, sizeof(path), DOWNLOAD_DIR, "IkersHub-update.cia");
+    if (!net_download(cia->url, path, "Iker's Hub", NULL, 0, error, sizeof(error))) {
+        ui_error(error);
+        return;
+    }
+    uint64_t id = 0;
+    if (!cia_read_info(path, &id, NULL) || !is_own_title(id)) {
+        remove(path);
+        ui_error(tr(STR_BAD_CIA));
+        return;
+    }
+    bool ok = install_cia(path, NULL);
+    remove(path);
+    if (!ok) return;
+    ui_message("Iker's Hub", tr(STR_RESTART));
+    aptSetChainloaderToSelf();
+    g_quit = true;
+}
+
+void self_update(bool quiet)
+{
+    char *json = NULL, error[300] = "", tag[48];
+    Download cia, dsx;
+    if (!net_connected()) {
+        if (!quiet) ui_error(tr(STR_NO_WIFI));
+        return;
+    }
+    /* "latest" skips pre-releases, so devbuilds need the full list */
+    const char *url = g_config.devbuilds
+        ? "https://api.github.com/repos/" APP_REPO "/releases?per_page=10"
+        : "https://api.github.com/repos/" APP_REPO "/releases/latest";
+    if (!net_get_text(url, tr(STR_CHECKING), &json, error, sizeof(error))) {
+        if (!quiet) ui_error(strstr(error, "404") ? tr(STR_NO_RELEASE) : error);
+        return;
+    }
+    bool ok = release_parse(json, tag, sizeof(tag), &cia, &dsx);
+    free(json);
+    const Download *wanted = envIsHomebrew() ? &dsx : &cia;
+    if (!ok || !wanted->url[0]) {
+        if (!quiet) ui_error(tr(STR_NO_RELEASE));
+        return;
+    }
+    if (version_compare(tag, APP_VERSION) <= 0) {
+        if (!quiet) ui_message("Iker's Hub " APP_VERSION, tr(STR_UP_TO_DATE));
+        return;
+    }
+    char title[80];
+    snprintf(title, sizeof(title), "Iker's Hub %s", tag);
+    if (!ui_confirm(title, tr(STR_UPDATE_APP_Q))) return;
+    if (envIsHomebrew()) update_3dsx(wanted);
+    else update_cia(wanted);
+}
