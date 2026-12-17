@@ -527,7 +527,7 @@ void screen_file_manager(void)
     int sel = 0;
     while (!g_quit) {
         UiGrid grid = { .choices = { { tr(STR_SD_CARD), ICON_SD }, { "QR", ICON_QR }, { "URL", ICON_GLOBE },
-                                     { "PC", ICON_RECEIVE }, { "Títulos", ICON_TITLES },
+                                     { "PC", ICON_RECEIVE }, { tr(STR_TITLES), ICON_TITLES },
                                      { tr(STR_PHONE_SHORT), ICON_UPDATE } },
                         .count = 6, .sel = sel, .top = manager_top };
         if (i18n_get()) grid.choices[4].label = "Titles";
