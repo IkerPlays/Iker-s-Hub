@@ -55,16 +55,20 @@ static const char PAGE[] =
     "if(r!=200){s.textContent=r==403?(es?'C\xc3\xb3" "digo incorrecto':'Wrong code'):(es?'No se pudo enviar ':'Could not send ')+x.name;break}"
     "ok++;s.textContent=(es?'Enviados: ':'Sent: ')+ok}b.disabled=false}</script>";
 
+static int sendError, sendSteps; /* shown on screen: where a reply stopped, if it did */
+
 static bool send_all(int fd, const char *data, size_t n)
 {
     u64 last = osGetTime();
     while (n) {
         ssize_t sent = send(fd, data, n, 0);
         if (sent > 0) {
+            sendSteps++;
             data += sent;
             n -= (size_t)sent;
             last = osGetTime();
         } else if ((errno != EAGAIN && errno != EWOULDBLOCK) || osGetTime() - last > TIMEOUT_MS) {
+            sendError = errno ? errno : -1;
             return false;
         } else {
             svcSleepThread(5 * 1000 * 1000LL);
@@ -73,14 +77,25 @@ static bool send_all(int fd, const char *data, size_t n)
     return true;
 }
 
+/* The console may drop what is still unsent when a socket is closed at once,
+   so it is sent in one piece and the other side is given time to take it. */
 static void reply(int fd, const char *status, const char *type, const char *body)
 {
-    char head[256];
-    int n = snprintf(head, sizeof(head),
+    static char out[4096];
+    int n = snprintf(out, sizeof(out),
                      "HTTP/1.1 %s\r\nContent-Type: %s; charset=utf-8\r\nContent-Length: %u\r\n"
-                     "Cache-Control: no-store\r\nConnection: close\r\n\r\n",
-                     status, type, (unsigned)strlen(body));
-    if (send_all(fd, head, (size_t)n)) send_all(fd, body, strlen(body));
+                     "Cache-Control: no-store\r\nConnection: close\r\n\r\n%s",
+                     status, type, (unsigned)strlen(body), body);
+    if (n <= 0 || n >= (int)sizeof(out) || !send_all(fd, out, (size_t)n)) return;
+    shutdown(fd, SHUT_WR);
+    char sink[64];
+    u64 start = osGetTime();
+    /* until it closes its side, or a moment has passed */
+    while (osGetTime() - start < 1000) {
+        ssize_t got = recv(fd, sink, sizeof(sink), 0);
+        if (!got || (got < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) break;
+        svcSleepThread(10 * 1000 * 1000LL);
+    }
 }
 
 static void draw(const Server *s, uint64_t done, uint64_t total, const char *receiving)
@@ -95,7 +110,8 @@ static void draw(const Server *s, uint64_t done, uint64_t total, const char *rec
     ui_text_center(200, 122, 0.68f, COL_ACCENT, line);
     snprintf(line, sizeof(line), "%s: %s", tr(STR_CODE), s->code);
     ui_text_center(200, 156, 0.82f, COL_TEXT, line);
-    snprintf(line, sizeof(line), "%d / %d  %s", s->connections, s->requests, s->seen);
+    snprintf(line, sizeof(line), "%d / %d  send %d err %d  %s", s->connections, s->requests, sendSteps,
+             sendError, s->seen);
     ui_text_center(200, 198, 0.38f, COL_DIM, line);
     ui_bottom();
     ui_panel(16, 30, 288, 150);
