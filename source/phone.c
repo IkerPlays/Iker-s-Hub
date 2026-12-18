@@ -180,21 +180,10 @@ static void upload(int client, Server *s, const HttpRequest *request, const char
     reply(client, "200 OK", "text/plain", "ok");
 }
 
-static void serve(int client, Server *s)
+/* One request that has arrived whole, up to the empty line. */
+static void serve(int client, Server *s, char *head, size_t used, char *end)
 {
-    static char head[HEAD_MAX + 1];
-    size_t used = 0;
-    u64 last = osGetTime();
-    char *end = NULL;
-    while (!end && used < HEAD_MAX) {
-        int n = receive(client, s, head + used, HEAD_MAX - used, &last, 0, 0, NULL);
-        if (n < 0) return;
-        used += (size_t)n;
-        head[used] = 0;
-        end = strstr(head, "\r\n\r\n");
-    }
     HttpRequest request;
-    if (!end) return;
     *end = 0;
     if (!http_parse(head, &request)) {
         reply(client, "400 Bad Request", "text/plain", "request");
@@ -209,7 +198,47 @@ static void serve(int client, Server *s)
             upload(client, s, &request, body, (size_t)(head + used - body));
         }
     } else {
+        /* favicon and the like */
         reply(client, "404 Not Found", "text/plain", "?");
+    }
+}
+
+/* Browsers open a second connection that says nothing for a while (and may
+   never use it), so several are kept at once and none is waited for. */
+#define CLIENTS 8
+#define IDLE_MS 20000
+
+typedef struct {
+    int fd;
+    size_t used;
+    u64 last;
+    char head[HEAD_MAX + 1];
+} Client;
+
+static void drop(Client *c)
+{
+    if (c->fd >= 0) close(c->fd);
+    c->fd = -1;
+}
+
+static void pump(Client *c, Server *s)
+{
+    ssize_t n = recv(c->fd, c->head + c->used, HEAD_MAX - c->used, 0);
+    if (n > 0) {
+        c->used += (size_t)n;
+        c->last = osGetTime();
+        c->head[c->used] = 0;
+        char *end = strstr(c->head, "\r\n\r\n");
+        if (end) {
+            serve(c->fd, s, c->head, c->used, end);
+            drop(c);
+        } else if (c->used >= HEAD_MAX) {
+            drop(c);
+        }
+    } else if (!n || (errno != EAGAIN && errno != EWOULDBLOCK)) {
+        drop(c);
+    } else if (osGetTime() - c->last > IDLE_MS) {
+        drop(c);
     }
 }
 
@@ -237,6 +266,9 @@ void screen_phone(void)
     }
     fcntl(server, F_SETFL, fcntl(server, F_GETFL, 0) | O_NONBLOCK);
 
+    static Client clients[CLIENTS];
+    for (int i = 0; i < CLIENTS; i++) clients[i].fd = -1;
+
     while (!g_quit) {
         draw(&s, 0, 0, NULL);
         hidScanInput();
@@ -256,11 +288,22 @@ void screen_phone(void)
             ui_error(tr(STR_TOO_MANY));
             break;
         }
-        int client = accept(server, NULL, NULL);
-        if (client < 0) continue;
-        fcntl(client, F_SETFL, fcntl(client, F_GETFL, 0) | O_NONBLOCK);
-        serve(client, &s);
-        close(client);
+        int client;
+        while ((client = accept(server, NULL, NULL)) >= 0) {
+            int free = -1;
+            for (int i = 0; i < CLIENTS && free < 0; i++)
+                if (clients[i].fd < 0) free = i;
+            if (free < 0) {
+                close(client);
+                continue;
+            }
+            fcntl(client, F_SETFL, fcntl(client, F_GETFL, 0) | O_NONBLOCK);
+            clients[free] = (Client){ .fd = client, .last = osGetTime() };
+        }
+        for (int i = 0; i < CLIENTS; i++)
+            if (clients[i].fd >= 0) pump(&clients[i], &s);
+        svcSleepThread(10 * 1000 * 1000LL);
     }
+    for (int i = 0; i < CLIENTS; i++) drop(&clients[i]);
     close(server);
 }
