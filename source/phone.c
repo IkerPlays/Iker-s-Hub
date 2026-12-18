@@ -36,6 +36,8 @@ typedef struct {
     char last[128];  /* the file that arrived last */
     char cia[PATH_LEN];
     int files, wrong;
+    int connections, requests; /* what reached the console, to see where it stops */
+    char seen[48];
 } Server;
 
 static const char PAGE[] =
@@ -93,6 +95,8 @@ static void draw(const Server *s, uint64_t done, uint64_t total, const char *rec
     ui_text_center(200, 122, 0.68f, COL_ACCENT, line);
     snprintf(line, sizeof(line), "%s: %s", tr(STR_CODE), s->code);
     ui_text_center(200, 156, 0.82f, COL_TEXT, line);
+    snprintf(line, sizeof(line), "%d / %d  %s", s->connections, s->requests, s->seen);
+    ui_text_center(200, 198, 0.38f, COL_DIM, line);
     ui_bottom();
     ui_panel(16, 30, 288, 150);
     if (receiving) {
@@ -185,6 +189,10 @@ static void serve(int client, Server *s, char *head, size_t used, char *end)
 {
     HttpRequest request;
     *end = 0;
+    s->requests++;
+    snprintf(s->seen, sizeof(s->seen), "%.40s", head);
+    for (char *c = s->seen; *c; c++)
+        if (*c == '\r' || *c == '\n') *c = 0;
     if (!http_parse(head, &request)) {
         reply(client, "400 Bad Request", "text/plain", "request");
     } else if (!strcmp(request.method, "GET") && !strcmp(request.path, "/")) {
@@ -299,6 +307,7 @@ void screen_phone(void)
             }
             fcntl(client, F_SETFL, fcntl(client, F_GETFL, 0) | O_NONBLOCK);
             clients[free] = (Client){ .fd = client, .last = osGetTime() };
+            s.connections++;
         }
         for (int i = 0; i < CLIENTS; i++)
             if (clients[i].fd >= 0) pump(&clients[i], &s);
